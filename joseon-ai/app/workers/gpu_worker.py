@@ -1,0 +1,129 @@
+"""GPU worker.
+
+가이드 §5: "무거운 GPU 추론을 FastAPI 이벤트 루프에서 직접 실행하지 않는 편이 좋다."
+그래서 별도 스레드에서 돈다. 여러 머신으로 확장할 때는 이 루프를 독립 프로세스로
+떼어내고 JobStore를 Redis 구현으로 바꾸면 된다.
+
+생성 시간 초과(§4.2 GENERATION_TIMEOUT)는 추론 스레드를 강제로 죽일 수 없으므로
+별도 실행 스레드에 맡기고 결과를 기다리는 방식으로 감시한다. 시간이 지나면 작업을
+GENERATION_TIMEOUT으로 종료하고, 뒤늦게 끝난 결과는 버린다.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+
+from ..config import Settings
+from ..queue import JobStore
+from ..schemas import JobStatus, ReasonCode
+from ..services import output_quality
+from ..services.generator import Generator, GenerationError, encode_png
+from ..services.preset_registry import get_preset
+
+logger = logging.getLogger(__name__)
+
+
+class GpuWorker:
+    def __init__(self, store: JobStore, generator: Generator,
+                 settings: Settings) -> None:
+        self._store = store
+        self._generator = generator
+        self._settings = settings
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+        # 추론 자체를 담는 풀. 타임아웃 감시를 위해 분리한다.
+        self._inference = ThreadPoolExecutor(
+            max_workers=settings.queue.worker_concurrency,
+            thread_name_prefix="joseon-infer")
+
+    # ------------------------------------------------------------------ 수명주기
+
+    def start(self) -> None:
+        for i in range(self._settings.queue.worker_concurrency):
+            thread = threading.Thread(target=self._loop, name=f"joseon-worker-{i}",
+                                      daemon=True)
+            thread.start()
+            self._threads.append(thread)
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop.set()
+        for thread in self._threads:
+            thread.join(timeout=timeout)
+        self._threads.clear()
+        self._inference.shutdown(wait=False, cancel_futures=True)
+
+    # ------------------------------------------------------------------ 루프
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            self._store.expire_queued(self._settings.queue.queue_timeout_sec)
+            job = self._store.acquire(timeout=0.5)
+            if job is None:
+                continue
+            try:
+                self._process(job.job_id)
+            except Exception:                       # pragma: no cover
+                # 어떤 예외도 worker를 죽이면 안 된다. 이미지 내용은 로그에 남기지
+                # 않고 job_id와 사유만 남긴다(§8-3).
+                logger.exception("작업 처리 중 예외: job_id=%s", job.job_id)
+                self._store.finish(job.job_id, status=JobStatus.GENERATION_FAILED,
+                                   reason_code=ReasonCode.GENERATION_ERROR)
+
+    def _process(self, job_id: str) -> None:
+        job = self._store.get(job_id)
+
+        # 꺼낸 직후 취소됐을 수 있다.
+        if self._store.is_cancelled(job_id):
+            self._store.finish(job_id, status=JobStatus.CANCELLED,
+                               reason_code=ReasonCode.CANCELLED)
+            return
+
+        face = job.face_image
+        face_box = job.face_box
+        if face is None or face_box is None:        # pragma: no cover
+            self._store.finish(job_id, status=JobStatus.GENERATION_FAILED,
+                               reason_code=ReasonCode.GENERATION_ERROR)
+            return
+
+        preset = get_preset(job.preset_id)
+
+        future = self._inference.submit(self._generator.generate, face, preset)
+        try:
+            output = future.result(
+                timeout=self._settings.queue.generation_timeout_sec)
+        except FutureTimeout:
+            # 추론 스레드는 계속 돌 수 있지만 결과는 쓰지 않는다.
+            future.cancel()
+            self._store.finish(job_id, status=JobStatus.GENERATION_TIMEOUT,
+                               reason_code=ReasonCode.GENERATION_TIMEOUT)
+            return
+        except GenerationError:
+            self._store.finish(job_id, status=JobStatus.GENERATION_FAILED,
+                               reason_code=ReasonCode.GENERATION_ERROR)
+            return
+
+        # 생성이 끝난 지금이 §4.3의 "안전한 지점"이다. 취소됐으면 결과를 버린다.
+        if self._store.is_cancelled(job_id):
+            self._store.finish(job_id, status=JobStatus.CANCELLED,
+                               reason_code=ReasonCode.CANCELLED)
+            return
+
+        report = output_quality.evaluate(
+            source=face, source_box=face_box, result=output.image,
+            config=self._settings.output_quality)
+
+        if not report.passed:
+            # 기본은 이미지를 보관·반환하지 않는다(§4.1 안전 기본안).
+            keep = (self._settings.output_quality.return_rejected_image
+                    and report.safety_passed)
+            self._store.finish(
+                job_id, status=JobStatus.OUTPUT_REJECTED,
+                reason_code=report.reason_code,
+                result_bytes=encode_png(output.image) if keep else None,
+                output_quality=report)
+            return
+
+        self._store.finish(job_id, status=JobStatus.SUCCEEDED,
+                           result_bytes=encode_png(output.image),
+                           output_quality=report)

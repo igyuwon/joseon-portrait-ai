@@ -1,0 +1,15 @@
+# 진행 중인 실험이 섞인 폴더라, 정리된 joseon-ai와 그 의존 모듈만 허용 목록으로 올린다.
+/*
+!/.gitignore
+!/.github/
+!/joseon-ai/
+!/face_swap.py
+!/composite.py
+!/joseon_ai_implementation_guide.md
+
+# joseon-ai 내부 제외 항목
+joseon-ai/outputs/
+joseon-ai/tests/fixtures/selfie.jpg
+.pytest_cache/
+__pycache__/
+*.pyc

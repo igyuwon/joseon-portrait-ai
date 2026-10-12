@@ -1,0 +1,133 @@
+"""생성·조회·취소 엔드포인트.
+
+가이드 §4.1의 경로와 §4.2의 상태를 그대로 따른다. HTTP 코드 ↔ 작업 상태 매핑은
+가이드에서 "추가 확정 필요"로 남긴 부분이라, 여기서는 아래 방침을 **제안**으로
+구현하고 주석에 근거를 남긴다.
+
+  POST   202 Accepted  — 접수 성공(QUEUED)
+         200 OK        — 입력 품질 불합격(INPUT_REJECTED). 오류가 아니라 정상적인
+                         판정 결과이고 서비스가 재촬영 화면으로 분기해야 하므로
+                         2xx + reason_code로 돌려준다.
+         404           — 승인되지 않은 preset_id
+         413           — 본문 초과
+         429           — 대기열 포화
+  GET    200           — 상태 조회(모든 상태)
+         404           — 없는 job_id
+  DELETE 202 Accepted  — 취소 수락(CANCELLED 또는 CANCEL_REQUESTED)
+         409           — 이미 종료된 작업
+"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+
+from ..config import get_settings
+from ..queue import (JobNotCancellableError, JobNotFoundError, QueueFullError)
+from ..schemas import (CancelAccepted, GenerationAccepted, GenerationRequest,
+                       GenerationResult, HealthResponse, ImagePayload, JobStatus,
+                       ReasonCode)
+from ..security import enforce_body_limit, require_api_key
+from ..services import input_quality
+from ..services.preset_registry import UnknownPresetError, get_preset
+
+router = APIRouter()
+
+
+def _store(request: Request):
+    return request.app.state.job_store
+
+
+@router.post("/api/v1/generations",
+             response_model=GenerationAccepted,
+             status_code=status.HTTP_202_ACCEPTED,
+             dependencies=[Depends(require_api_key), Depends(enforce_body_limit)])
+async def create_generation(payload: GenerationRequest, request: Request,
+                            response: Response) -> GenerationAccepted:
+    settings = get_settings()
+    store = _store(request)
+
+    # 승인된 preset_id만 허용한다(§11 완료 정의 1번).
+    try:
+        get_preset(payload.preset_id)
+    except UnknownPresetError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail=ReasonCode.UNKNOWN_PRESET.value) from None
+
+    data = payload.face_image.decode()
+    if len(data) > settings.security.max_request_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="face_image too large")
+
+    # 입력 품질 검사. 불합격이면 큐에 넣지 않으므로 GPU를 전혀 쓰지 않는다(§3.1).
+    decoded, report = input_quality.validate(
+        data, payload.face_image.mime_type, settings.input_quality,
+        settings.security.allowed_mime_types)
+
+    if decoded is None:
+        job = store.record_rejected_input(
+            preset_id=payload.preset_id, exhibit_id=payload.exhibit_id,
+            experience_type=payload.experience_type, input_quality=report)
+        response.status_code = status.HTTP_200_OK
+        return GenerationAccepted(job_id=job.job_id, status=job.status,
+                                  reason_code=job.reason_code)
+
+    try:
+        job = store.enqueue(
+            preset_id=payload.preset_id, exhibit_id=payload.exhibit_id,
+            experience_type=payload.experience_type,
+            face_image=decoded.image, face_box=decoded.face_box,
+            input_quality=report)
+    except QueueFullError:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail=ReasonCode.QUEUE_FULL.value) from None
+
+    return GenerationAccepted(job_id=job.job_id, status=job.status)
+
+
+@router.get("/api/v1/generations/{job_id}",
+            response_model=GenerationResult,
+            dependencies=[Depends(require_api_key)])
+async def get_generation(job_id: str, request: Request) -> GenerationResult:
+    store = _store(request)
+    try:
+        job = store.get(job_id)
+    except JobNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail="job not found") from None
+
+    result: ImagePayload | None = None
+    if job.status is JobStatus.SUCCEEDED or (
+            job.status is JobStatus.OUTPUT_REJECTED
+            and get_settings().output_quality.return_rejected_image):
+        data = store.take_result(job_id)
+        if data is not None:
+            result = ImagePayload.from_bytes(data, job.result_mime)
+
+    return GenerationResult(
+        job_id=job.job_id, status=job.status, reason_code=job.reason_code,
+        input_quality=job.input_quality, output_quality=job.output_quality,
+        result=result)
+
+
+@router.delete("/api/v1/generations/{job_id}",
+               response_model=CancelAccepted,
+               status_code=status.HTTP_202_ACCEPTED,
+               dependencies=[Depends(require_api_key)])
+async def cancel_generation(job_id: str, request: Request) -> CancelAccepted:
+    store = _store(request)
+    try:
+        job = store.cancel(job_id)
+    except JobNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail="job not found") from None
+    except JobNotCancellableError as exc:
+        # 이미 끝난 작업. §4.3의 "SUCCEEDED와 CANCEL_REQUESTED 경합" 처리다.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"job already finished: {exc}") from None
+    return CancelAccepted(job_id=job.job_id, status=job.status)
+
+
+@router.get("/health", response_model=HealthResponse)
+async def health(request: Request) -> HealthResponse:
+    queued, running = _store(request).counts()
+    return HealthResponse(queued=queued, running=running)

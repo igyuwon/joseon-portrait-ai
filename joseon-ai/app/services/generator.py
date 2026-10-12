@@ -1,0 +1,186 @@
+"""이미지 합성 추론 wrapper.
+
+가이드 §3: "어떤 모델이 3장 이미지와 프롬프트를 한 번에 안정적으로 처리하는지는
+PoC로 검증해야 한다." 그래서 모델을 직접 부르지 않고 Generator 프로토콜 뒤에 두어
+교체 가능하게 만든다. 현재 후보는 상위 폴더의 synthesize_qwen.py / synthesize.py로
+검증한 파이프라인이다.
+
+StubGenerator는 GPU 없이 API·큐·취소·품질검사를 테스트하기 위한 더미다. 실제
+추론을 돌리지 않고 배경 위에 의상을 합성한 이미지를 즉석에서 만든다.
+
+주의: 모델 로딩은 수십 초가 걸리고 VRAM을 점유하므로 FastAPI 이벤트 루프에서
+직접 실행하지 않는다(§5). GPU worker 스레드에서만 호출한다.
+"""
+from __future__ import annotations
+
+import io
+import os
+import time
+from dataclasses import dataclass
+from typing import Protocol
+
+from PIL import Image
+
+from .preset_registry import Preset
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(os.environ.get(name, default))
+
+
+def _env_float(name: str, default: float) -> float:
+    return float(os.environ.get(name, default))
+
+
+class GenerationError(RuntimeError):
+    """모델 실행 실패. 호출부에서 GENERATION_FAILED로 매핑한다."""
+
+
+@dataclass(frozen=True)
+class GenerationOutput:
+    image: Image.Image
+    # 어떤 모델·프리셋 버전으로 만들었는지 기록용(§8-6). 이미지 내용은 담지 않는다.
+    meta: dict[str, str]
+
+
+class Generator(Protocol):
+    def generate(self, face: Image.Image, preset: Preset) -> GenerationOutput:
+        ...
+
+
+class StubGenerator:
+    """GPU 없이 동작하는 더미 생성기.
+
+    배경 위에 의상 프리셋을 얹고 그 위에 입력 얼굴을 작게 올린다. 결과가 예쁘지는
+    않지만 얼굴이 검출되고 해상도가 맞으므로 출력 품질 검사까지 통과한다. API
+    계약·큐·취소 테스트를 GPU 없이 돌리기 위한 것이다.
+    """
+
+    def __init__(self, delay_sec: float = 0.0) -> None:
+        self.delay_sec = delay_sec
+
+    def generate(self, face: Image.Image, preset: Preset) -> GenerationOutput:
+        if self.delay_sec:
+            time.sleep(self.delay_sec)
+        try:
+            background = Image.open(preset.background_path).convert("RGB")
+            costume = Image.open(preset.costume_path).convert("RGB")
+        except OSError as exc:
+            raise GenerationError(f"프리셋 자산을 열 수 없습니다: {exc}") from exc
+
+        canvas = background.copy()
+        bw, bh = canvas.size
+
+        # 의상을 배경 중앙에 반투명으로 얹는다.
+        ch = int(bh * 0.9)
+        cw = max(1, int(costume.size[0] * ch / costume.size[1]))
+        canvas.paste(costume.resize((cw, ch), Image.LANCZOS),
+                     ((bw - cw) // 2, bh - ch))
+
+        # 얼굴을 의상 머리 위치쯤에 올린다.
+        fh = max(1, int(bh * 0.12))
+        fw = max(1, int(face.size[0] * fh / face.size[1]))
+        canvas.paste(face.resize((fw, fh), Image.LANCZOS),
+                     ((bw - fw) // 2, int(bh * 0.08)))
+
+        return GenerationOutput(
+            image=canvas,
+            meta={"generator": "stub", "preset_id": preset.preset_id,
+                  "prompt_id": preset.prompt_id},
+        )
+
+
+class DiffusionGenerator:
+    """실제 추론 generator.
+
+    pipeline.py의 3단계 구성을 호출한다. 1단계만 모델을 쓰고 2·3단계는 코드다.
+    모델 적재는 pipeline 쪽에서 첫 호출 때 한 번만 수행한다.
+
+    파라미터 기본값은 상위 폴더 실험에서 확정한 값이다. 전부 환경변수로 덮어쓸 수
+    있게 둔다(§3.1 "수치 기준을 하드코딩하지 말 것").
+    """
+
+    def __init__(self, steps: int | None = None, guidance: float | None = None,
+                 seed: int | None = None) -> None:
+        self.steps = steps if steps is not None else _env_int("JOSEON_STEPS", 30)
+        # klein은 step-distilled라 guidance_scale이 사실상 무시된다. 값을 바꾸고
+        # 싶다면 비증류 모델로 교체해야 한다.
+        self.guidance = (guidance if guidance is not None
+                         else _env_float("JOSEON_GUIDANCE", 1.0))
+        # 시드 고정. 같은 입력이면 같은 결과가 나와 재현·디버깅이 가능하다.
+        self.seed = seed if seed is not None else _env_int("JOSEON_SEED", 2024)
+
+        # 배경 프리셋이 3:4 세로다. 상위 폴더에서 쓰던 0.78은 가로형 배경 기준이라
+        # 세로 배경에서는 인물이 작아 보인다. 0.78/0.88/0.95를 비교해 0.88로 잡았다
+        # (0.95는 머리가 처마에 닿는다).
+        self.person_height = _env_float("JOSEON_PERSON_HEIGHT", 0.88)
+        self.ground_y = _env_float("JOSEON_GROUND_Y", 0.97)
+        self.center_x = _env_float("JOSEON_CENTER_X", 0.5)
+        self.color_match = _env_float("JOSEON_COLOR_MATCH", 0.35)
+        self.shadow_angle = _env_float("JOSEON_SHADOW_ANGLE", 120.0)
+
+        # "compose": 세 장을 한 번에 넣어 장면 전체를 생성(기본).
+        # "composite": 의상만 생성하고 배경은 코드로 합성.
+        # compose가 조명·그림자가 일관돼 훨씬 자연스럽다. composite은 배경을
+        # 픽셀 단위로 보존해야 하거나 인물 크기를 정확히 통제해야 할 때 쓴다.
+        self.mode = os.environ.get("JOSEON_MODE", "compose")
+        # 생성된 얼굴 위에 원본 얼굴을 덧씌울지. 얼굴이 작으면 효과가 적지만
+        # 해가 되지는 않는다(검출 실패 시 건너뛴다).
+        self.face_swap = os.environ.get("JOSEON_FACE_SWAP", "1").strip().lower() \
+            in {"1", "true", "yes", "on"}
+
+    def generate(self, face: Image.Image, preset: Preset) -> GenerationOutput:
+        from . import pipeline
+
+        try:
+            costume = Image.open(preset.costume_path).convert("RGB")
+            background = Image.open(preset.background_path).convert("RGB")
+        except OSError as exc:
+            raise GenerationError(f"프리셋 자산을 열 수 없습니다: {exc}") from exc
+
+        try:
+            if self.mode == "compose":
+                # 기본 경로: 세 장을 한 번에 넣어 장면 전체를 생성한다.
+                final = pipeline.compose_scene(
+                    face=face, costume=costume, background=background,
+                    prompt=preset.prompt, steps=self.steps,
+                    guidance=self.guidance, seed=self.seed)
+            else:
+                # 대안 경로: 의상만 생성하고 배경은 코드로 합성한다. 배경을 픽셀
+                # 단위로 보존해야 할 때 쓴다. 대신 조명이 배경과 어긋난다.
+                person = pipeline.wear_costume(
+                    face=face, costume=costume, prompt=preset.costume_prompt,
+                    steps=self.steps, guidance=self.guidance, seed=self.seed)
+                person = pipeline.swap_face(source=face, target=person)
+                final = pipeline.place_on_background(
+                    person=person, place=background,
+                    person_height=self.person_height, ground_y=self.ground_y,
+                    center_x=self.center_x, match=self.color_match,
+                    shadow_angle=self.shadow_angle)
+
+            if self.face_swap:
+                # 정체성 보강. 얼굴을 못 찾으면 원본을 그대로 돌려주므로 안전하다.
+                final = pipeline.swap_face(source=face, target=final)
+        except GenerationError:
+            raise
+        except Exception as exc:
+            # torch OOM, 모델 다운로드 실패 등. 사유만 남기고 이미지는 남기지 않는다.
+            raise GenerationError(f"{type(exc).__name__}: {exc}") from exc
+
+        return GenerationOutput(
+            image=final,
+            meta={"generator": "diffusion", "model": pipeline.MODEL_ID,
+                  "preset_id": preset.preset_id, "prompt_id": preset.prompt_id,
+                  "steps": str(self.steps), "seed": str(self.seed),
+                  "mode": self.mode},
+        )
+
+
+def build_generator(use_stub: bool) -> Generator:
+    return StubGenerator() if use_stub else DiffusionGenerator()
+
+
+def encode_png(image: Image.Image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()

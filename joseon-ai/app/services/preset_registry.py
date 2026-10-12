@@ -1,0 +1,143 @@
+"""승인된 프리셋 조회.
+
+가이드 §2.1의 권장안대로 클라이언트는 `preset_id`만 보내고, 의상·배경 이미지와
+프롬프트는 전부 서버 안에서 결정한다. 클라이언트가 이미지나 프롬프트를 치환할 수
+없어야 §11의 "승인된 ID 외 프리셋/자유 프롬프트 거부"를 만족한다.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from ..config import get_settings
+
+# 가이드 §5의 고정 합성 프롬프트(PoC용). 프롬프트도 ID로 관리해서 어떤 버전으로
+# 생성했는지 추적할 수 있게 한다(§8-6 모델·프리셋 버전 기록).
+PROMPTS: dict[str, str] = {
+    "JOSEON_ROYAL_PORTRAIT_V1": (
+        "Create a photorealistic full-body portrait of the person from the "
+        "provided face photo, wearing the exact approved Joseon-era costume "
+        "reference including its headwear and shoes, standing naturally at the "
+        "open center of the provided empty palace courtyard background. "
+        "Preserve the person's facial identity and natural facial proportions. "
+        "Keep the outfit design, embroidery, colors, footwear and accessories "
+        "consistent with the reference. Match camera perspective, scale, "
+        "lighting and contact shadows to the background. One person only. "
+        "No extra people, no extra limbs, no modern objects, no text."
+    ),
+}
+
+
+# 1단계(의상 입히기) 전용 프롬프트.
+#
+# 위 PROMPTS는 "얼굴+의상+배경을 한 번에" 그리는 전체 장면용이다. 실제 파이프라인은
+# 배경을 모델에 맡기지 않고 코드로 합성하므로(pipeline.py 참고), 1단계에는 배경
+# 이야기가 없는 별도 프롬프트를 쓴다. 배경을 함께 넣으면 모자가 흔들리고 인물이
+# 작아지는 문제가 반복됐다.
+#
+# 문구 규칙은 상위 폴더 README의 "프롬프트 설계 원칙"을 따른다. 특히 모자·신발의
+# 형태를 글로 묘사하지 않는다 — 레퍼런스 이미지가 이미 갖고 있고, 글로 쓰면 오히려
+# 망가진다. 의상에 실제로 모자가 있을 때만 "쓰고 있다"는 사실 한 문장을 덧붙인다.
+STAGE1_PROMPTS: dict[str, str] = {
+    "JOSEON_ROYAL_PORTRAIT_V1": (
+        "A photorealistic full-body photograph of the person from the first "
+        "photo, wearing the complete outfit from the second photo, standing "
+        "against a plain light grey studio background with soft even frontal "
+        "light. He stands facing the camera, both feet planted, arms relaxed at "
+        "his sides, his whole body in frame from the top of his head down to his "
+        "shoes. The outfit is the outfit in the second photo, garment for "
+        "garment: the same colours at the same saturation, the same layers worn "
+        "the same way, and every embroidered motif, patterned band and ornament "
+        "in the same place at the same size. The only clothing in this picture "
+        "comes from the second photo. His face keeps the features it has in the "
+        "first photo, at the same age and the same proportions."
+    ),
+}
+
+# 의상에 머리장식이 포함된 프리셋. 1단계 프롬프트에 존재 사실만 덧붙인다.
+_HEADWEAR_CLAUSE = " He is also wearing the headwear from the second photo on his head."
+
+
+@dataclass(frozen=True)
+class Preset:
+    preset_id: str
+    gender_style: str
+    costume_path: Path
+    background_path: Path
+    prompt_id: str
+    has_headwear: bool = True
+
+    @property
+    def prompt(self) -> str:
+        """승인된 전체 장면 프롬프트(가이드 §5)."""
+        return PROMPTS[self.prompt_id]
+
+    @property
+    def costume_prompt(self) -> str:
+        """1단계(의상 입히기)용 프롬프트."""
+        base = STAGE1_PROMPTS[self.prompt_id]
+        return base + _HEADWEAR_CLAUSE if self.has_headwear else base
+
+
+class UnknownPresetError(LookupError):
+    """승인 목록에 없는 preset_id."""
+
+
+# 가이드 §2.4 / §5의 등록 예시. 운영 승격 전 시안이다.
+_PRESET_SPECS: dict[str, dict[str, object]] = {
+    "JOSEON_MALE_001": {
+        "gender_style": "male",
+        "costume": "costume_male.png",
+        "background": "background_palace.png",
+        "prompt_id": "JOSEON_ROYAL_PORTRAIT_V1",
+        "has_headwear": True,
+    },
+    "JOSEON_FEMALE_001": {
+        "gender_style": "female",
+        "costume": "costume_female.png",
+        "background": "background_palace.png",
+        "prompt_id": "JOSEON_ROYAL_PORTRAIT_V1",
+        "has_headwear": True,
+    },
+}
+
+
+@lru_cache(maxsize=1)
+def _registry() -> dict[str, Preset]:
+    assets = get_settings().assets_dir
+    registry: dict[str, Preset] = {}
+    for preset_id, spec in _PRESET_SPECS.items():
+        registry[preset_id] = Preset(
+            preset_id=preset_id,
+            gender_style=str(spec["gender_style"]),
+            costume_path=assets / str(spec["costume"]),
+            background_path=assets / str(spec["background"]),
+            prompt_id=str(spec["prompt_id"]),
+            has_headwear=bool(spec.get("has_headwear", True)),
+        )
+    return registry
+
+
+def get_preset(preset_id: str) -> Preset:
+    try:
+        return _registry()[preset_id]
+    except KeyError as exc:
+        raise UnknownPresetError(preset_id) from exc
+
+
+def list_presets() -> list[str]:
+    return sorted(_registry())
+
+
+def verify_assets() -> list[str]:
+    """등록된 프리셋의 자산 파일이 실제로 있는지 확인. 없는 경로 목록을 돌려준다.
+
+    기동 시 한 번 확인해서 자산 누락을 런타임이 아니라 부팅 때 잡는다.
+    """
+    missing: list[str] = []
+    for preset in _registry().values():
+        for path in (preset.costume_path, preset.background_path):
+            if not path.exists():
+                missing.append(str(path))
+    return sorted(set(missing))

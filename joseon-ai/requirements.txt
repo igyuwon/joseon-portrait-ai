@@ -1,0 +1,17 @@
+# API 서버
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+
+# 이미지 처리 / 입력·출력 품질 검사
+Pillow>=10.0
+opencv-python-headless>=4.9
+numpy>=1.26
+
+# 테스트
+pytest>=8.0
+httpx>=0.27
+
+# 생성 모델 추론은 PoC(§10-2)에서 확정한 뒤 고정한다. 현재 상위 폴더의 파이프라인은
+# torch / diffusers / transformers / accelerate / gguf 를 쓴다. 버전과 라이선스는
+# 모델 선정 시 함께 고정할 것(§8-8).

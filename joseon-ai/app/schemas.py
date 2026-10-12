@@ -1,0 +1,137 @@
+"""요청·응답 타입과 상태·사유 코드.
+
+가이드 §4.2의 상태표와 §3.1의 실패 코드표를 그대로 enum으로 옮겼다. 서비스 백엔드가
+`reason_code`를 기계적으로 파싱하므로 문자열 값을 임의로 바꾸면 안 된다.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+from enum import Enum
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class JobStatus(str, Enum):
+    """가이드 §4.2 작업 상태."""
+
+    QUEUED = "QUEUED"                        # 대기 중 → 로딩 표시
+    RUNNING = "RUNNING"                      # 생성 중 → 로딩 표시
+    SUCCEEDED = "SUCCEEDED"                  # 합격 → 합성 이미지 표시
+    INPUT_REJECTED = "INPUT_REJECTED"        # 입력 미달 → 재촬영
+    GENERATION_FAILED = "GENERATION_FAILED"  # 모델 실패 → 기본 결과물
+    QUEUE_TIMEOUT = "QUEUE_TIMEOUT"          # 대기열 초과 → 기본 결과물
+    GENERATION_TIMEOUT = "GENERATION_TIMEOUT"  # 생성 초과 → 기본 결과물
+    OUTPUT_REJECTED = "OUTPUT_REJECTED"      # 결과 미달 → 기본 결과물
+    CANCEL_REQUESTED = "CANCEL_REQUESTED"    # 취소 수락 → 결과 노출 금지
+    CANCELLED = "CANCELLED"                  # 취소 완료 → 결과 노출 금지
+
+    @property
+    def is_terminal(self) -> bool:
+        return self not in (JobStatus.QUEUED, JobStatus.RUNNING,
+                            JobStatus.CANCEL_REQUESTED)
+
+
+class ReasonCode(str, Enum):
+    """가이드 §3.1 실패 코드."""
+
+    # 입력
+    FACE_NOT_DETECTED = "FACE_NOT_DETECTED"
+    MULTIPLE_FACES = "MULTIPLE_FACES"
+    IMAGE_BLURRY = "IMAGE_BLURRY"
+    FACE_TOO_SMALL = "FACE_TOO_SMALL"
+    INVALID_FACE_POSE = "INVALID_FACE_POSE"
+    INVALID_IMAGE = "INVALID_IMAGE"
+    IMAGE_TOO_SMALL = "IMAGE_TOO_SMALL"
+    UNSUPPORTED_MIME = "UNSUPPORTED_MIME"
+    # 출력
+    IDENTITY_MISMATCH = "IDENTITY_MISMATCH"
+    OUTPUT_QUALITY_LOW = "OUTPUT_QUALITY_LOW"
+    UNSAFE_OUTPUT = "UNSAFE_OUTPUT"
+    # 운영
+    UNKNOWN_PRESET = "UNKNOWN_PRESET"
+    QUEUE_FULL = "QUEUE_FULL"
+    QUEUE_TIMEOUT = "QUEUE_TIMEOUT"
+    GENERATION_TIMEOUT = "GENERATION_TIMEOUT"
+    GENERATION_ERROR = "GENERATION_ERROR"
+    CANCELLED = "CANCELLED"
+
+
+class ImagePayload(BaseModel):
+    """Base64 이미지. 가이드 §4.1 요청/응답 예시 형식."""
+
+    mime_type: str
+    data_base64: str
+
+    @field_validator("data_base64")
+    @classmethod
+    def _valid_base64(cls, value: str) -> str:
+        try:
+            base64.b64decode(value, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("data_base64가 올바른 Base64가 아닙니다") from exc
+        return value
+
+    def decode(self) -> bytes:
+        return base64.b64decode(self.data_base64, validate=True)
+
+    @classmethod
+    def from_bytes(cls, data: bytes, mime_type: str) -> "ImagePayload":
+        return cls(mime_type=mime_type,
+                   data_base64=base64.b64encode(data).decode("ascii"))
+
+
+class GenerationRequest(BaseModel):
+    """가이드 §4.1 POST 요청.
+
+    관람객 자유 프롬프트 필드는 두지 않는다. 의상·배경·프롬프트는 전부 서버 내부의
+    승인된 preset_id로만 선택된다(§2.1 '중요', §11 완료 정의 첫 항목).
+    """
+
+    exhibit_id: str = Field(min_length=1, max_length=64)
+    experience_type: str = Field(min_length=1, max_length=64)
+    preset_id: str = Field(min_length=1, max_length=64)
+    face_image: ImagePayload
+
+    model_config = {"extra": "forbid"}   # 자유 프롬프트 등 임의 필드 주입 차단
+
+
+class QualityReport(BaseModel):
+    passed: bool
+    reason_code: ReasonCode | None = None
+    # 임계값 조정 근거로 쓸 측정치. 개인정보가 아닌 수치만 담는다(§8-6).
+    metrics: dict[str, float] = Field(default_factory=dict)
+
+
+class OutputQualityReport(QualityReport):
+    safety_passed: bool = True
+
+
+class GenerationAccepted(BaseModel):
+    """POST 수락 응답."""
+
+    job_id: str
+    status: JobStatus
+    reason_code: ReasonCode | None = None
+
+
+class GenerationResult(BaseModel):
+    """GET 조회 응답."""
+
+    job_id: str
+    status: JobStatus
+    reason_code: ReasonCode | None = None
+    input_quality: QualityReport | None = None
+    output_quality: OutputQualityReport | None = None
+    result: ImagePayload | None = None
+
+
+class CancelAccepted(BaseModel):
+    job_id: str
+    status: JobStatus
+
+
+class HealthResponse(BaseModel):
+    status: str = "ok"
+    queued: int
+    running: int
