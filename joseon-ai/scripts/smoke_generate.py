@@ -6,7 +6,7 @@ API를 거치지 않고 generator만 직접 호출해 GPU 경로를 확인한다
     CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
         --face tests/fixtures/selfie.jpg --preset JOSEON_MALE_001 --out /tmp/out.png
 
-중간 단계를 보고 싶으면 --debug-dir 로 1·2단계 결과를 저장한다. 운영에서는 쓰지
+배경 코드 합성의 중간 단계를 보고 싶으면 --debug-dir 로 의상 생성 결과를 저장한다. 운영에서는 쓰지
 않는다(§8-5 디스크 미저장).
 """
 import argparse
@@ -53,19 +53,13 @@ def main() -> int:
         print(f"1단계(모델)  {time.monotonic() - t0:6.1f}s  -> {debug/'step1_costume.png'}")
 
         t1 = time.monotonic()
-        step2 = pipeline.swap_face(source=face, target=step1)
-        step2.save(debug / "step2_faceswap.png")
-        swapped = step2 is not step1
-        print(f"2단계(얼굴)  {time.monotonic() - t1:6.1f}s  교체 {'성공' if swapped else '건너뜀'}")
-
-        t2 = time.monotonic()
         final = pipeline.place_on_background(
-            person=step2,
+            person=step1,
             place=Image.open(preset.background_path).convert("RGB"),
             person_height=generator.person_height, ground_y=generator.ground_y,
             center_x=generator.center_x, match=generator.color_match,
             shadow_angle=generator.shadow_angle)
-        print(f"3단계(배경)  {time.monotonic() - t2:6.1f}s")
+        print(f"2단계(배경)  {time.monotonic() - t1:6.1f}s")
         meta = {"generator": "diffusion(step-by-step)"}
     else:
         generator = DiffusionGenerator(steps=args.steps, seed=args.seed)

@@ -1,30 +1,11 @@
 """실제 합성 파이프라인.
 
-가이드 §3의 "어떤 모델이 3장 이미지와 프롬프트를 한 번에 안정적으로 처리하는지는
-PoC로 검증해야 한다"에 대한 현재 답이다. 상위 폴더(synthetic/)에서 수백 회 생성하며
-검증한 구성을 그대로 옮겼다.
+기본 경로는 [배경, 얼굴, 의상]을 모델에 함께 넣어 장면 전체를 생성한다.
+생성된 얼굴은 후처리로 덧씌우지 않고 그대로 사용한다.
 
-세 단계로 나눈 이유
--------------------
-한 번에 [얼굴 + 의상 + 배경]을 모두 모델에 주면, 모델이 요청하지 않은 영역까지
-"다시 그리면서" 매번 뭔가를 망가뜨렸다.
-
-  - 배경을 그대로 두라고 해도 바닥을 재구성해 인물 발밑에 회색 판이 생겼다
-  - 인물이 화면의 1/3로 줄어들어 배경 위에 떠 보였다
-  - 배경을 함께 넣으면 모자(익선관·갓)가 흔들렸고, 프롬프트로 막으려 할수록 나빠졌다
-  - 얼굴을 보존하라고 해도 이목구비가 조금씩 달라졌다
-
-그래서 **보존이 중요한 것은 코드가 픽셀로 처리**한다.
-
-  1단계 (모델)  [얼굴, 의상] → 무채색 배경에 의상을 입은 인물
-  2단계 (코드)  원본 얼굴을 1단계 결과에 직접 합성  (정체성 100% 보존)
-  3단계 (코드)  배경 제거 후 배경 프리셋에 합성      (배경 100% 보존)
-
-부수 효과로 연산이 크게 줄었다. 배경이 몇 종이든 모델 호출은 조합당 1회뿐이다.
-
-알고리즘은 상위 폴더의 face_swap.py / composite.py에서 가져오되, 여기서는 **파일을
-거치지 않고 메모리에서만** 처리한다. 가이드 §8-5(원본·결과를 디스크에 저장하지
-않음) 때문이다.
+대안 경로는 의상을 입은 인물을 생성한 뒤 배경 프리셋에 코드로 합성한다.
+배경 합성은 상위 폴더의 composite.py에서 저수준 헬퍼를 가져오며,
+원본·결과를 디스크에 저장하지 않고 메모리에서 처리한다(가이드 §8-5).
 """
 from __future__ import annotations
 
@@ -33,7 +14,6 @@ import sys
 import threading
 from pathlib import Path
 
-import cv2
 import numpy as np
 from PIL import Image
 
@@ -45,7 +25,16 @@ SYNTHETIC_DIR = Path(os.environ.get(
 if str(SYNTHETIC_DIR) not in sys.path:
     sys.path.insert(0, str(SYNTHETIC_DIR))
 
-MODEL_ID = os.environ.get("JOSEON_MODEL_ID", "black-forest-labs/FLUX.2-klein-9B")
+# Qwen-Image-Edit-2509 (Apache 2.0). klein은 FLUX Non-Commercial License라
+# 운영 환경에서 쓸 수 없어 교체했다. 트랜스포머만 GGUF 양자화본을 쓰고 나머지
+# 구성요소는 공식 저장소에서 받는다(synthesize_qwen.load_pipeline이 처리).
+#
+# Lightning LoRA(Apache 2.0)로 40스텝 → 4스텝. CFG까지 끄면 688초 → 59초다.
+# 품질 손실은 얼굴 정체성 쪽에 몰리는데, 그 부분은 프롬프트로 보완한다.
+MODEL_ID = os.environ.get("JOSEON_MODEL_ID", "Qwen/Qwen-Image-Edit-2509")
+LIGHTNING_REPO = "lightx2v/Qwen-Image-Lightning"
+LIGHTNING_FILE = ("Qwen-Image-Edit-2509/"
+                  "Qwen-Image-Edit-2509-Lightning-{steps}steps-V1.0-bf16.safetensors")
 
 # 1단계 생성 해상도. 상위 폴더 실험에서 고정한 값이다. 명시하지 않으면 파이프라인이
 # 입력 얼굴 사진 해상도를 따라가 저해상도로 생성된다.
@@ -58,24 +47,73 @@ class _Lazy:
 
     def __init__(self) -> None:
         self._pipeline = None
+        self._steps = None
         self._lock = threading.Lock()
 
-    def get(self):
-        if self._pipeline is None:
+    def get(self, steps: int):
+        # Lightning LoRA는 스텝 수별로 파일이 다르다. 스텝이 바뀌면 다시 올린다.
+        if self._pipeline is None or self._steps != steps:
             with self._lock:
-                if self._pipeline is None:
-                    import torch
-                    from diffusers import Flux2KleinPipeline
+                if self._pipeline is None or self._steps != steps:
+                    import synthesize_qwen as sq
+                    from huggingface_hub import hf_hub_download
 
-                    pipeline = Flux2KleinPipeline.from_pretrained(
-                        MODEL_ID, torch_dtype=torch.bfloat16)
-                    # 24GB GPU 1장에 올리기 위한 모듈 단위 오프로드.
-                    pipeline.enable_model_cpu_offload()
+                    pipeline = sq.load_pipeline(
+                        os.environ.get("JOSEON_QUANT", sq.DEFAULT_QUANT))
+                    if steps in (4, 8):
+                        pipeline.load_lora_weights(hf_hub_download(
+                            LIGHTNING_REPO, LIGHTNING_FILE.format(steps=steps)))
                     self._pipeline = pipeline
+                    self._steps = steps
         return self._pipeline
 
 
 _lazy_pipeline = _Lazy()
+
+
+# --------------------------------------------------------- 입력 얼굴 전처리
+
+# 입력 사진을 얼굴 중심으로 자를지. 끄면 받은 사진을 그대로 모델에 넣는다.
+FACE_CROP = os.environ.get("JOSEON_FACE_CROP", "1").strip().lower() \
+    in {"1", "true", "yes", "on"}
+
+
+def face_crop(image: Image.Image, box: tuple[int, int, int, int], *,
+              scale: float | None = None, up: float = 0.45,
+              ratio: float = 0.75) -> Image.Image:
+    """입력 사진을 얼굴 중심 3:4로 자른다.
+
+    왜 필요한가: 입력 사진에 옷이 크게 찍혀 있으면 모델이 image 2를 "사람 + 그 옷"
+    으로 보고 의상 프리셋(image 3)을 통째로 무시한다. 정장 차림 증명사진을 넣었더니
+    한복이 전혀 입혀지지 않고 정장 그대로 배경에만 합성된 결과가 나왔다
+    (outputs/review/51_API_john_남.png). 같은 사진을 얼굴만 남기고 자르자 한복이
+    정확히 적용됐다(53_john_크롭_생성.png).
+
+    베낄 옷이 프레임에 없으면 모델은 image 3에서 가져올 수밖에 없다. 이쪽이
+    프롬프트로 "의상을 지켜라"라고 더 세게 쓰는 것보다 확실하다.
+
+    얼굴 박스는 입력 품질 검사에서 이미 구해 둔 값을 받으므로 검출을 다시 하지
+    않는다. scale은 얼굴 높이의 몇 배를 담을지, up은 그 중 얼굴 중심 위쪽 비율이다
+    (0.45면 머리 위 여백을 조금 더 준다).
+
+    주의: 여기서 자른 크기가 그대로 출력 해상도가 되지는 않는다. 출력 크기는
+    compose_scene이 배경 비율과 JOSEON_OUTPUT_HEIGHT로 따로 정한다.
+    """
+    if scale is None:
+        scale = float(os.environ.get("JOSEON_FACE_CROP_SCALE", 2.2))
+
+    x, y, w, h = box
+    cx, cy = x + w / 2, y + h / 2
+
+    crop_h = min(h * scale, image.height)
+    crop_w = min(crop_h * ratio, image.width)
+    # 가로가 먼저 걸리면 세로를 맞춰 비율을 유지한다.
+    crop_h = min(crop_h, crop_w / ratio)
+
+    left = min(max(0.0, cx - crop_w / 2), image.width - crop_w)
+    top = min(max(0.0, cy - crop_h * up), image.height - crop_h)
+    return image.crop((int(left), int(top),
+                       int(left + crop_w), int(top + crop_h)))
 
 
 # --------------------------------------------------------- 기본 경로: 한 번에 생성
@@ -106,23 +144,32 @@ def compose_scene(face: Image.Image, costume: Image.Image,
     """
     import torch
 
-    pipeline = _lazy_pipeline.get()
-    width = _round16(background.width)
-    height = _round16(background.height)
+    pipeline = _lazy_pipeline.get(steps)
+    # 출력 크기는 배경 프리셋의 "비율"만 따르고 크기는 설정값을 쓴다. 프리셋 이미지를
+    # 클로즈업으로 잘라 쓰면 원본이 작아지는데, 그 크기를 그대로 따라가면 출력이
+    # 저해상도가 되어 출력 품질 검사에 걸린다. 실측상 생성 시간은 해상도에 거의
+    # 비례하지 않으므로(0.55MP 51초 vs 2.41MP 65초) 크게 잡아도 손해가 없다.
+    target_h = int(os.environ.get("JOSEON_OUTPUT_HEIGHT", 1440))
+    height = _round16(target_h)
+    width = _round16(int(target_h * background.width / background.height))
 
-    # 입력 순서는 결과에 거의 영향이 없었다(세 가지 순서를 비교). 의상 충실도를
-    # 조금이라도 높이려고 의상을 맨 뒤에 둔다 — klein은 뒤쪽 이미지가 더 세게
-    # 반영된다.
-    output = pipeline(
+    # 입력 순서 [배경, 얼굴, 의상]은 프롬프트의 image 1/2/3 번호와 일치해야 한다.
+    kwargs = dict(
         image=[background.convert("RGB"), face.convert("RGB"),
                costume.convert("RGB")],
         prompt=prompt,
         num_inference_steps=steps,
-        guidance_scale=guidance,
+        true_cfg_scale=guidance,
         height=height,
         width=width,
         generator=torch.Generator(device="cpu").manual_seed(seed),
     )
+    # true_cfg_scale > 1이면 스텝마다 forward가 2회라 2배 느려진다. 1.0이면 CFG가
+    # 꺼지고 negative_prompt도 무력화되므로 전달하지 않는다.
+    if guidance > 1.0:
+        kwargs["negative_prompt"] = ""
+
+    output = pipeline(**kwargs)
     return output.images[0]
 
 
@@ -137,7 +184,7 @@ def wear_costume(face: Image.Image, costume: Image.Image, prompt: str,
     """
     import torch
 
-    pipeline = _lazy_pipeline.get()
+    pipeline = _lazy_pipeline.get(steps)
     output = pipeline(
         image=[face.convert("RGB"), costume.convert("RGB")],
         prompt=prompt,
@@ -149,69 +196,6 @@ def wear_costume(face: Image.Image, costume: Image.Image, prompt: str,
     )
     return output.images[0]
 
-
-# --------------------------------------------------------------------- 2단계
-
-def swap_face(source: Image.Image, target: Image.Image,
-              feather: float = 0.06, shrink: float = 0.98,
-              top_trim: float = 0.30) -> Image.Image:
-    """원본 얼굴을 생성 결과에 합성한다. 실패하면 target을 그대로 돌려준다.
-
-    face_swap.py의 알고리즘과 동일하되 파일을 거치지 않는다. 얼굴 검출에 실패해도
-    예외를 올리지 않는다 — 얼굴 교체는 품질 향상이지 생성 성공 조건이 아니며,
-    여기서 중단하면 멀쩡한 결과를 버리게 된다. 정체성 미달은 출력 품질 검사가
-    따로 판정한다.
-    """
-    import face_swap as fs
-
-    src_bgr = cv2.cvtColor(np.asarray(source.convert("RGB")), cv2.COLOR_RGB2BGR)
-    dst_bgr = cv2.cvtColor(np.asarray(target.convert("RGB")), cv2.COLOR_RGB2BGR)
-
-    src_lm = fs._landmarks(src_bgr)
-    dst_lm = fs._landmarks(dst_bgr)
-    if src_lm is None or dst_lm is None:
-        return target
-
-    idx = [fs.LEFT_EYE, fs.RIGHT_EYE, fs.MOUTH]
-    matrix = fs._similarity_transform(src_lm[idx], dst_lm[idx])
-    if matrix is None:
-        return target
-
-    h, w = dst_bgr.shape[:2]
-    warped = cv2.warpAffine(src_bgr, matrix, (w, h), flags=cv2.INTER_LANCZOS4,
-                            borderMode=cv2.BORDER_REFLECT)
-
-    hull = cv2.convexHull(dst_lm[fs.FACE_OVAL].astype(np.int32))
-    center = hull.mean(axis=0).reshape(1, 1, 2)
-    hull = ((hull - center) * shrink + center).astype(np.int32)
-
-    mask = np.zeros((h, w), dtype=np.uint8)
-    cv2.fillConvexPoly(mask, hull, 255)
-
-    # 원본 사진의 앞머리가 이마로 끌려와 검은 얼룩이 되는 것을 막는다. 윤곽(shrink)은
-    # 건드리지 않는다 — 줄이면 턱선·볼이 빠져 얼굴형을 잃는다.
-    if top_trim > 0:
-        y_top, y_bottom = hull[:, 0, 1].min(), hull[:, 0, 1].max()
-        mask[:int(y_top + (y_bottom - y_top) * top_trim)] = 0
-
-    size = int(np.sqrt(max(cv2.contourArea(hull), 1.0)))
-    kernel = max(3, int(size * feather) | 1)
-    mask = cv2.GaussianBlur(mask, (kernel, kernel), 0)
-
-    ys, xs = np.nonzero(mask)
-    if ys.size == 0:
-        return target
-    cx, cy = int(xs.mean()), int(ys.mean())
-    try:
-        blended = cv2.seamlessClone(warped, dst_bgr, mask, (int(cx), int(cy)),
-                                    cv2.NORMAL_CLONE)
-    except cv2.error:
-        # 마스크가 이미지 경계를 벗어나면 seamlessClone이 실패한다.
-        return target
-    return Image.fromarray(cv2.cvtColor(blended, cv2.COLOR_BGR2RGB))
-
-
-# --------------------------------------------------------------------- 3단계
 
 def place_on_background(person: Image.Image, place: Image.Image, *,
                         person_height: float, ground_y: float, center_x: float,

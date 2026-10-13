@@ -20,6 +20,10 @@ curl -s http://127.0.0.1:8077/health
 
 의존성은 상위 `synthetic/.venv`를 그대로 쓴다. 독립 배포 시 `requirements.txt` 참고.
 
+백엔드 연동은 [API 연동 문서](docs/API_연동.md)를 따른다. 인증·요청·응답·상태표와
+실제 GPU 서버 실행 방법, `scripts/smoke_api.py`를 이용한 HTTP 호출 예제가 있다.
+실행 중인 서버의 `/docs`에서 API 키를 입력해 테스트하거나 `/openapi.json`을 받는다.
+
 ## 구현 범위
 
 | 가이드 항목 | 상태 |
@@ -32,7 +36,7 @@ curl -s http://127.0.0.1:8077/health
 | §4.3 취소·폐기 | 구현 |
 | §2.1 preset_id 전용, 자유 프롬프트 차단 | 구현 |
 | §8 인증·본문 제한·이미지 미저장 | 구현 |
-| 생성 모델 추론 | **연결 완료** (FLUX.2-klein-9B 3단계) |
+| 생성 모델 추론 | **연결 완료** (Qwen-Image-Edit-2509, 근거리 장면 생성) |
 
 ## 구조
 
@@ -101,39 +105,19 @@ HTTP 코드는 **200**을 쓴다. 입력 미달은 서버 오류가 아니라 �
 
 ## 생성 파이프라인
 
-`app/services/pipeline.py`. 한 번에 세 장을 모델에 주지 않고 세 단계로 나눈다.
+`app/services/pipeline.py`. 기본 `compose` 모드는 [배경, 얼굴, 의상] 세 장을
+모델에 함께 넣어 장면 전체를 생성한다. 생성된 얼굴을 그대로 사용하며,
+원본 얼굴을 덧씌우는 후처리는 수행하지 않는다.
 
-```
-1단계 (모델)  [얼굴, 의상] → 무채색 배경에 의상 입은 인물    약 150초
-2단계 (코드)  원본 얼굴을 직접 합성                         약 1.3초
-3단계 (코드)  배경 제거 후 배경 프리셋에 합성                약 2.1초
-```
-
-### 왜 나눴나
-
-한 번에 [얼굴 + 의상 + 배경]을 주면 모델이 요청하지 않은 영역까지 다시 그리면서
-매번 뭔가를 망가뜨렸다. 상위 폴더에서 수백 회 생성하며 확인한 내용이다.
-
-- 배경을 그대로 두라고 해도 바닥을 재구성해 발밑에 회색 판이 생김
-- 인물이 화면의 1/3로 줄어 배경 위에 떠 보임
-- 배경을 함께 넣으면 모자(갓·익선관)가 흔들렸고, 프롬프트로 막을수록 나빠짐
-- 얼굴을 보존하라고 해도 이목구비가 조금씩 달라짐
-
-그래서 **보존이 중요한 것은 모델에서 빼고 코드가 픽셀로 처리**한다. 정체성과 배경이
-100% 보존되고, 배경이 몇 종이든 모델 호출은 조합당 1회뿐이다.
+`JOSEON_MODE=composite`에서는 의상을 입은 인물을 생성한 뒤, 배경을 제거하고
+배경 프리셋에 코드로 합성한다. 이 경로도 얼굴 교체를 수행하지 않는다.
 
 ### 구현 메모
 
-- 모델: `FLUX.2-klein-9B`, bf16, `enable_model_cpu_offload`. 첫 호출에서 한 번만
-  적재한다(스레드 안전).
-- 2·3단계 알고리즘은 상위 폴더 `face_swap.py` / `composite.py`에서 **저수준 함수만
-  임포트**해 메모리에서 조립한다. 파일을 거치지 않으므로 §8-5를 만족하고, 알고리즘을
-  복제하지 않아 양쪽이 갈라지지 않는다.
-- 얼굴 검출에 실패하면 2단계를 **건너뛰고 1단계 결과를 그대로 쓴다.** 얼굴 교체는
-  품질 향상이지 생성 성공 조건이 아니며, 여기서 중단하면 멀쩡한 결과를 버리게 된다.
-  정체성 미달은 출력 품질 검사가 따로 판정한다.
-- `person_height` 기본값은 **0.88**이다. 배경 프리셋이 3:4 세로라 상위 폴더에서
-  쓰던 0.78(가로형 기준)은 인물이 작아 보인다. 0.95는 머리가 처마에 닿는다.
+- 모델은 `Qwen-Image-Edit-2509`이며 첫 호출에서 적재한다.
+- 배경 코드 합성은 상위 폴더 `composite.py`의 저수준 함수를 사용하고,
+  파일을 거치지 않고 메모리에서 처리한다(§8-5).
+- `composite` 모드의 `person_height` 기본값은 **0.88**이다.
 
 ### 실제 생성 확인
 
@@ -143,8 +127,10 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
   --out /tmp/out.png --debug-dir /tmp/debug
 ```
 
-`--debug-dir`를 주면 1·2단계 중간 결과를 저장해 어느 단계에서 틀어졌는지 본다.
-모델 적재와 생성에 수 분이 걸리므로 pytest에는 넣지 않았다 — 테스트 34개는 GPU 없이
+`--debug-dir`를 주면 의상 생성 → 배경 코드 합성 경로를 실행하고,
+의상 생성 중간 결과(`step1_costume.png`)를 저장한다. 기본 `compose` 결과를
+확인하려면 `--debug-dir` 없이 실행한다.
+모델 적재와 생성에 수 분이 걸리므로 pytest에는 넣지 않았다 — 자동 테스트는 GPU 없이
 `StubGenerator`로 돈다.
 
 ## 아직 안 된 것
@@ -194,15 +180,16 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
 | `JOSEON_GENERATION_TIMEOUT_SEC` | `300` | 생성 제한 |
 | `JOSEON_RESULT_TTL_SEC` | `600` | 결과 보관 시간 |
 | `JOSEON_DISCARD_AFTER_FETCH` | `1` | 일회성 조회 |
-| `JOSEON_MAX_REQUEST_BYTES` | `12MB` | 본문 상한 |
-| `JOSEON_MODEL_ID` | `FLUX.2-klein-9B` | 1단계 생성 모델 |
-| `JOSEON_STEPS` | `30` | 추론 스텝 |
+| `JOSEON_MAX_REQUEST_BYTES` | `12582912` (12 MiB) | Base64 포함 본문 상한 |
+| `JOSEON_MODEL_ID` | `Qwen/Qwen-Image-Edit-2509` | 결과 메타데이터의 모델 ID |
+| `JOSEON_MODE` | `compose` | 장면 생성. `composite`는 의상 생성 후 배경 코드 합성 |
+| `JOSEON_STEPS` | `4` | 추론 스텝 |
 | `JOSEON_SEED` | `2024` | 시드 고정(재현용) |
 | `JOSEON_PERSON_HEIGHT` | `0.88` | 인물 키(배경 높이 대비) |
 | `JOSEON_GROUND_Y` | `0.97` | 발이 닿는 세로 위치 |
 | `JOSEON_COLOR_MATCH` | `0.35` | 배경 밝기에 맞추는 정도 |
 | `JOSEON_SHADOW_ANGLE` | `120` | 그림자 방향(도) |
-| `JOSEON_SYNTHETIC_DIR` | 상위 폴더 | 2·3단계 알고리즘 임포트 경로 |
+| `JOSEON_SYNTHETIC_DIR` | 상위 폴더 | 모델 로더·배경 합성 모듈 임포트 경로 |
 
 ## 다음 단계 (가이드 §10)
 

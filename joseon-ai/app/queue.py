@@ -30,7 +30,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from PIL import Image
 
@@ -217,11 +217,35 @@ class JobStore:
                 job.result_bytes = None    # 일회성 조회(§9 결과 보유)
             return data
 
+    def read_result(self, job_id: str, *, include_rejected: bool = False) -> Job:
+        """상태와 일회성 결과를 같은 lock에서 읽어 일관된 응답을 만든다."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                raise JobNotFoundError(job_id)
+            self._maybe_expire_result(job)
+            allowed = not job.result_withheld and (
+                job.status is JobStatus.SUCCEEDED or (
+                    job.status is JobStatus.OUTPUT_REJECTED and include_rejected
+                    and job.output_quality is not None
+                    and job.output_quality.safety_passed))
+            snapshot = replace(job, result_bytes=job.result_bytes if allowed else None,
+                               face_image=None, face_box=None)
+            if allowed and self._discard_after_fetch:
+                job.result_bytes = None
+            return snapshot
+
     def _maybe_expire_result(self, job: Job) -> None:
         if job.result_bytes is None or job.finished_at is None:
             return
         if time.monotonic() - job.finished_at > self._result_ttl_sec:
             job.result_bytes = None
+
+    def expire_results(self) -> None:
+        """조회되지 않은 결과도 TTL이 지나면 주기적으로 폐기한다."""
+        with self._lock:
+            for job in self._jobs.values():
+                self._maybe_expire_result(job)
 
     # ------------------------------------------------------------------ 취소
 
@@ -265,7 +289,7 @@ class JobStore:
         with self._lock:
             queued = len(self._pending)
             running = sum(1 for j in self._jobs.values()
-                          if j.status is JobStatus.RUNNING)
+                          if j.status in (JobStatus.RUNNING, JobStatus.CANCEL_REQUESTED))
             return queued, running
 
     def purge_finished(self, older_than_sec: float) -> int:

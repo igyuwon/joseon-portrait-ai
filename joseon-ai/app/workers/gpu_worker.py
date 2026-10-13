@@ -40,6 +40,10 @@ class GpuWorker:
     # ------------------------------------------------------------------ 수명주기
 
     def start(self) -> None:
+        maintenance = threading.Thread(target=self._maintain, name="joseon-maintenance",
+                                       daemon=True)
+        maintenance.start()
+        self._threads.append(maintenance)
         for i in range(self._settings.queue.worker_concurrency):
             thread = threading.Thread(target=self._loop, name=f"joseon-worker-{i}",
                                       daemon=True)
@@ -54,6 +58,13 @@ class GpuWorker:
         self._inference.shutdown(wait=False, cancel_futures=True)
 
     # ------------------------------------------------------------------ 루프
+
+    def _maintain(self) -> None:
+        # 추론이 오래 걸리는 동안에도 대기 시간 초과와 결과 폐기를 처리한다.
+        while not self._stop.is_set():
+            self._store.expire_queued(self._settings.queue.queue_timeout_sec)
+            self._store.expire_results()
+            self._stop.wait(0.5)
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -88,7 +99,10 @@ class GpuWorker:
 
         preset = get_preset(job.preset_id)
 
-        future = self._inference.submit(self._generator.generate, face, preset)
+        # face_box를 함께 넘긴다. generator가 얼굴 중심 크롭에 쓰며, 입력
+        # 검사에서 이미 구한 값이라 검출을 다시 하지 않는다.
+        future = self._inference.submit(self._generator.generate, face, preset,
+                                        face_box)
         try:
             output = future.result(
                 timeout=self._settings.queue.generation_timeout_sec)

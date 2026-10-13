@@ -15,16 +15,27 @@ from ..config import get_settings
 # 가이드 §5의 고정 합성 프롬프트(PoC용). 프롬프트도 ID로 관리해서 어떤 버전으로
 # 생성했는지 추적할 수 있게 한다(§8-6 모델·프리셋 버전 기록).
 PROMPTS: dict[str, str] = {
+    # 검증된 문안(P1). compose_scene의 입력 순서 [배경, 얼굴, 의상]에 맞춰
+    # image 1 = 배경, image 2 = 얼굴, image 3 = 의상으로 참조한다.
+    #
+    # 조명·그림자·원근 지시를 일부러 넣지 않았다. 넣어도 모델이 알아서 잘 하고,
+    # 넣으면 그만큼 얼굴 지시의 비중이 줄어 얼굴이 덜 닮게 나온다. 실제로 그 문구를
+    # 걷어냈더니 모델이 얼굴을 더 크게 그렸고(114px → 157px) 이목구비도 원본에
+    # 가까워졌다. 문구를 더하는 것이 아니라 덜어내는 쪽이 통했다.
+    #
+    # 얼굴 고정 문구는 맨 뒤에 둔다 — 뒤에 오는 문장이 더 세게 반영된다.
     "JOSEON_ROYAL_PORTRAIT_V1": (
-        "Create a photorealistic full-body portrait of the person from the "
-        "provided face photo, wearing the exact approved Joseon-era costume "
-        "reference including its headwear and shoes, standing naturally at the "
-        "open center of the provided empty palace courtyard background. "
-        "Preserve the person's facial identity and natural facial proportions. "
-        "Keep the outfit design, embroidery, colors, footwear and accessories "
-        "consistent with the reference. Match camera perspective, scale, "
-        "lighting and contact shadows to the background. One person only. "
-        "No extra people, no extra limbs, no modern objects, no text."
+        "Use image 1 as the scene. The man from image 2 stands on the stone path "
+        "at its centre, wearing the garments and headwear from image 3. "
+        "A waist-up portrait: his head and upper body fill most of the frame. "
+        "This is a photograph of the man in image 2 and of nobody else. His face "
+        "is copied from image 2 feature for feature: the same eye shape and the "
+        "same distance between the eyes, the same eyelids and eye corners, the "
+        "same eyebrow shape and thickness, the same nose length, width and tip, "
+        "the same lips and mouth width, the same cheeks and their fullness, the "
+        "same chin and jawline, the same face width and the same face length, "
+        "the same skin and the same age. Anyone who knows him recognises him "
+        "instantly."
     ),
 }
 

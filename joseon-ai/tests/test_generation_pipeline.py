@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from PIL import Image
 
 from app.config import OutputQualityConfig, Settings
@@ -32,7 +33,10 @@ def test_preset_carries_fixed_prompt():
     assert preset.costume_path.exists()
     assert preset.background_path.exists()
     # 프롬프트는 서버가 들고 있고 클라이언트가 바꿀 수 없다(§2.1).
-    assert "Joseon-era costume" in preset.prompt
+    # image 1/2/3 번호가 compose_scene의 입력 순서와 맞아야 한다.
+    assert "image 1" in preset.prompt and "image 3" in preset.prompt
+    # 얼굴 고정 문구가 맨 뒤에 있어야 한다(뒤쪽 문장이 더 세게 반영된다).
+    assert preset.prompt.rstrip().endswith("recognises him instantly.")
 
 
 def test_unknown_preset_raises():
@@ -74,6 +78,72 @@ def test_diffusion_generator_is_configured():
     assert generator.steps > 0
     assert generator.seed >= 0
     assert 0.0 < generator.person_height <= 1.0
+
+
+@pytest.mark.parametrize("mode", ["compose", "composite"])
+@pytest.mark.parametrize("preset_id", ["JOSEON_MALE_001", "JOSEON_FEMALE_001"])
+def test_generated_face_is_preserved(monkeypatch, mode, preset_id):
+    """이전 얼굴 교체 설정이 남아 있어도 생성 결과를 그대로 전달한다."""
+    from app.services import pipeline
+
+    monkeypatch.setenv("JOSEON_MODE", mode)
+    monkeypatch.setenv("JOSEON_FACE_SWAP", "1")
+    generated = Image.new("RGB", (32, 48), (120, 80, 60))
+    composed = Image.new("RGB", (32, 48), (40, 60, 80))
+
+    def unexpected_swap(**kwargs):
+        pytest.fail("생성된 얼굴을 교체하면 안 됩니다")
+
+    def place_on_background(*, person, **kwargs):
+        assert person is generated
+        return composed
+
+    monkeypatch.setattr(pipeline, "swap_face", unexpected_swap, raising=False)
+    monkeypatch.setattr(pipeline, "compose_scene", lambda **kwargs: generated)
+    monkeypatch.setattr(pipeline, "wear_costume", lambda **kwargs: generated)
+    monkeypatch.setattr(pipeline, "place_on_background", place_on_background)
+
+    output = build_generator(use_stub=False).generate(
+        Image.new("RGB", (32, 48)), get_preset(preset_id))
+    assert output.image is (generated if mode == "compose" else composed)
+
+
+# ------------------------------------------------------------------ 얼굴 크롭
+
+def test_face_crop_keeps_three_four_ratio_and_contains_face():
+    """입력 사진을 얼굴 중심 3:4로 자른다.
+
+    옷이 크게 찍힌 사진을 그대로 넣으면 모델이 그 옷을 베끼고 의상 프리셋을
+    무시한다(outputs/review/51_API_john_남.png). 그래서 생성 직전에 자른다.
+    """
+    from app.services.pipeline import face_crop
+
+    image = Image.new("RGB", (512, 512))
+    box = (163, 105, 155, 155)
+    crop = face_crop(image, box)
+
+    assert abs(crop.width / crop.height - 0.75) < 0.02
+    # 잘라낸 영역이 원본보다 작아야 의미가 있다.
+    assert crop.height < image.height
+
+
+def test_face_crop_clamps_to_image_bounds():
+    """얼굴이 가장자리에 있어도 이미지 밖을 자르지 않는다."""
+    from app.services.pipeline import face_crop
+
+    image = Image.new("RGB", (400, 600))
+    for box in ((0, 0, 120, 120), (280, 480, 120, 120)):
+        crop = face_crop(image, box)
+        assert crop.width > 0 and crop.height > 0
+        assert crop.width <= image.width and crop.height <= image.height
+
+
+def test_stub_generator_accepts_face_box():
+    """worker가 face_box를 함께 넘기므로 모든 generator가 받아야 한다."""
+    preset = get_preset("JOSEON_MALE_001")
+    output = StubGenerator().generate(
+        Image.new("RGB", (200, 260), (220, 180, 160)), preset, (10, 10, 60, 60))
+    assert output.meta["preset_id"] == "JOSEON_MALE_001"
 
 
 # ------------------------------------------------------------------ 출력 검사

@@ -135,3 +135,9 @@ class HealthResponse(BaseModel):
     status: str = "ok"
     queued: int
     running: int
+
+
+class ApiError(BaseModel):
+    """HTTP 오류. 요청 형식 오류(422)는 FastAPI의 detail 배열을 사용한다."""
+
+    detail: str

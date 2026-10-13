@@ -44,7 +44,9 @@ class GenerationOutput:
 
 
 class Generator(Protocol):
-    def generate(self, face: Image.Image, preset: Preset) -> GenerationOutput:
+    def generate(self, face: Image.Image, preset: Preset,
+                 face_box: tuple[int, int, int, int] | None = None
+                 ) -> GenerationOutput:
         ...
 
 
@@ -59,7 +61,10 @@ class StubGenerator:
     def __init__(self, delay_sec: float = 0.0) -> None:
         self.delay_sec = delay_sec
 
-    def generate(self, face: Image.Image, preset: Preset) -> GenerationOutput:
+    def generate(self, face: Image.Image, preset: Preset,
+                 face_box: tuple[int, int, int, int] | None = None
+                 ) -> GenerationOutput:
+        # face_box는 쓰지 않는다. 실제 generator와 호출 형태만 맞춘다.
         if self.delay_sec:
             time.sleep(self.delay_sec)
         try:
@@ -93,7 +98,7 @@ class StubGenerator:
 class DiffusionGenerator:
     """실제 추론 generator.
 
-    pipeline.py의 3단계 구성을 호출한다. 1단계만 모델을 쓰고 2·3단계는 코드다.
+    pipeline.py에서 장면을 생성하거나, 의상 생성 후 배경을 코드로 합성한다.
     모델 적재는 pipeline 쪽에서 첫 호출 때 한 번만 수행한다.
 
     파라미터 기본값은 상위 폴더 실험에서 확정한 값이다. 전부 환경변수로 덮어쓸 수
@@ -102,9 +107,9 @@ class DiffusionGenerator:
 
     def __init__(self, steps: int | None = None, guidance: float | None = None,
                  seed: int | None = None) -> None:
-        self.steps = steps if steps is not None else _env_int("JOSEON_STEPS", 30)
-        # klein은 step-distilled라 guidance_scale이 사실상 무시된다. 값을 바꾸고
-        # 싶다면 비증류 모델로 교체해야 한다.
+        self.steps = steps if steps is not None else _env_int("JOSEON_STEPS", 4)
+        # Qwen의 true_cfg_scale. 1.0이면 CFG가 꺼져 스텝당 forward가 1회로 줄어
+        # 2배 빨라진다. Lightning LoRA는 CFG 없이 쓰도록 만들어진 것이라 1.0이 맞다.
         self.guidance = (guidance if guidance is not None
                          else _env_float("JOSEON_GUIDANCE", 1.0))
         # 시드 고정. 같은 입력이면 같은 결과가 나와 재현·디버깅이 가능하다.
@@ -124,13 +129,19 @@ class DiffusionGenerator:
         # compose가 조명·그림자가 일관돼 훨씬 자연스럽다. composite은 배경을
         # 픽셀 단위로 보존해야 하거나 인물 크기를 정확히 통제해야 할 때 쓴다.
         self.mode = os.environ.get("JOSEON_MODE", "compose")
-        # 생성된 얼굴 위에 원본 얼굴을 덧씌울지. 얼굴이 작으면 효과가 적지만
-        # 해가 되지는 않는다(검출 실패 시 건너뛴다).
-        self.face_swap = os.environ.get("JOSEON_FACE_SWAP", "1").strip().lower() \
-            in {"1", "true", "yes", "on"}
 
-    def generate(self, face: Image.Image, preset: Preset) -> GenerationOutput:
+    def generate(self, face: Image.Image, preset: Preset,
+                 face_box: tuple[int, int, int, int] | None = None
+                 ) -> GenerationOutput:
         from . import pipeline
+
+        # 입력 사진에 옷이 크게 찍혀 있으면 모델이 그 옷을 베끼고 의상 프리셋을
+        # 무시한다. 얼굴만 남기면 베낄 옷이 프레임에 없다. 자세한 근거는
+        # pipeline.face_crop의 주석을 참고할 것.
+        cropped = False
+        if pipeline.FACE_CROP and face_box is not None:
+            face = pipeline.face_crop(face, face_box)
+            cropped = True
 
         try:
             costume = Image.open(preset.costume_path).convert("RGB")
@@ -151,16 +162,12 @@ class DiffusionGenerator:
                 person = pipeline.wear_costume(
                     face=face, costume=costume, prompt=preset.costume_prompt,
                     steps=self.steps, guidance=self.guidance, seed=self.seed)
-                person = pipeline.swap_face(source=face, target=person)
                 final = pipeline.place_on_background(
                     person=person, place=background,
                     person_height=self.person_height, ground_y=self.ground_y,
                     center_x=self.center_x, match=self.color_match,
                     shadow_angle=self.shadow_angle)
 
-            if self.face_swap:
-                # 정체성 보강. 얼굴을 못 찾으면 원본을 그대로 돌려주므로 안전하다.
-                final = pipeline.swap_face(source=face, target=final)
         except GenerationError:
             raise
         except Exception as exc:
@@ -172,7 +179,7 @@ class DiffusionGenerator:
             meta={"generator": "diffusion", "model": pipeline.MODEL_ID,
                   "preset_id": preset.preset_id, "prompt_id": preset.prompt_id,
                   "steps": str(self.steps), "seed": str(self.seed),
-                  "mode": self.mode},
+                  "mode": self.mode, "face_crop": str(cropped)},
         )
 
 

@@ -10,6 +10,7 @@
 # joseon-ai 내부 제외 항목
 joseon-ai/outputs/
 joseon-ai/tests/fixtures/selfie.jpg
+joseon-ai/assets/john.jpeg
 .pytest_cache/
 __pycache__/
 *.pyc

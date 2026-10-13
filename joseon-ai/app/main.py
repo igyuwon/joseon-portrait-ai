@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from .api.routes import router
 from .config import get_settings
 from .queue import JobStore
+from .security import RequestBodyLimitMiddleware
 from .services.generator import build_generator
 from .services.preset_registry import list_presets, verify_assets
 from .workers.gpu_worker import GpuWorker
@@ -62,10 +63,12 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description=(
             "얼굴 사진 1장 + 승인된 preset_id로 조선시대 인물 합성 이미지를 생성하는 "
-            "비동기 작업 API. 설계 초안(joseon_ai_implementation_guide.md) 기준 구현."
+            "비동기 작업 API. POST로 접수한 job_id를 GET으로 조회합니다. "
+            "기본 구도는 근거리이며 결과 PNG는 기본적으로 한 번만 반환합니다."
         ),
         lifespan=lifespan,
     )
+    app.add_middleware(RequestBodyLimitMiddleware)
     app.include_router(router)
     return app
 

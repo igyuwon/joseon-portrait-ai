@@ -54,15 +54,14 @@ def decode_image(data: bytes, mime_type: str,
         return None, QualityReport(passed=False,
                                    reason_code=ReasonCode.UNSUPPORTED_MIME)
     try:
-        # 디코드 폭탄 방지. PIL 기본 상한을 설정값으로 바꾼다(§8-4).
-        previous_limit = Image.MAX_IMAGE_PIXELS
-        Image.MAX_IMAGE_PIXELS = config.max_image_pixels
-        try:
-            image = Image.open(io.BytesIO(data))
-            image.load()
-        finally:
-            Image.MAX_IMAGE_PIXELS = previous_limit
-    except (UnidentifiedImageError, OSError, ValueError):
+        image = Image.open(io.BytesIO(data))
+        # 요청마다 크기를 검사한다. PIL 전역 설정을 변경하면 동시 요청끼리
+        # 다른 상한을 복원할 수 있으므로 디코딩 전에 헤더의 크기로 거절한다.
+        if image.width * image.height > config.max_image_pixels:
+            return None, QualityReport(passed=False,
+                                       reason_code=ReasonCode.INVALID_IMAGE)
+        image.load()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
         return None, QualityReport(passed=False,
                                    reason_code=ReasonCode.INVALID_IMAGE)
 

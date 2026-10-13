@@ -8,15 +8,19 @@ from __future__ import annotations
 
 import hmac
 
-from fastapi import Header, HTTPException, Request, status
+from fastapi import HTTPException, Security, status
+from fastapi.security import APIKeyHeader
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import get_settings
 
 API_KEY_HEADER = "X-API-Key"
+_api_key = APIKeyHeader(name=API_KEY_HEADER, auto_error=False)
 
 
 async def require_api_key(
-    x_api_key: str | None = Header(default=None, alias=API_KEY_HEADER),
+    x_api_key: str | None = Security(_api_key),
 ) -> None:
     """설정에 키가 등록돼 있을 때만 검사한다.
 
@@ -30,24 +34,59 @@ async def require_api_key(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="API key required")
     # 타이밍 공격을 피하려고 상수 시간 비교를 쓴다.
-    if not any(hmac.compare_digest(x_api_key, key) for key in keys):
+    if not any(hmac.compare_digest(x_api_key.encode(), key.encode()) for key in keys):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Invalid API key")
 
 
-async def enforce_body_limit(request: Request) -> None:
-    """본문 크기 상한. Base64는 원본보다 약 1.37배 커진다(§8-4)."""
-    limit = get_settings().security.max_request_bytes
-    content_length = request.headers.get("content-length")
-    if content_length is None:
-        return
-    try:
-        size = int(content_length)
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid Content-Length") from None
-    if size > limit:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"Request body exceeds {limit} bytes")
+class RequestBodyLimitMiddleware:
+    """JSON 파싱 전에 실제 수신 바이트를 제한한다. Chunked 요청에도 적용한다."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] != "POST":
+            await self.app(scope, receive, send)
+            return
+
+        limit = get_settings().security.max_request_bytes
+        content_length = dict(scope["headers"]).get(b"content-length")
+        if content_length is not None:
+            try:
+                size = int(content_length)
+                if size < 0:
+                    raise ValueError
+            except ValueError:
+                await JSONResponse({"detail": "Invalid Content-Length"}, 400)(
+                    scope, receive, send)
+                return
+            if size > limit:
+                await JSONResponse({"detail": f"Request body exceeds {limit} bytes"},
+                                   413)(scope, receive, send)
+                return
+
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > limit:
+                await JSONResponse({"detail": f"Request body exceeds {limit} bytes"},
+                                   413)(scope, receive, send)
+                return
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+
+        delivered = False
+
+        async def replay() -> Message:
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)

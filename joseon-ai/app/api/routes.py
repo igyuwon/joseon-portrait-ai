@@ -22,10 +22,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from ..config import get_settings
 from ..queue import (JobNotCancellableError, JobNotFoundError, QueueFullError)
-from ..schemas import (CancelAccepted, GenerationAccepted, GenerationRequest,
+from ..schemas import (ApiError, CancelAccepted, GenerationAccepted, GenerationRequest,
                        GenerationResult, HealthResponse, ImagePayload, JobStatus,
                        ReasonCode)
-from ..security import enforce_body_limit, require_api_key
+from ..security import require_api_key
 from ..services import input_quality
 from ..services.preset_registry import UnknownPresetError, get_preset
 
@@ -39,9 +39,19 @@ def _store(request: Request):
 @router.post("/api/v1/generations",
              response_model=GenerationAccepted,
              status_code=status.HTTP_202_ACCEPTED,
-             dependencies=[Depends(require_api_key), Depends(enforce_body_limit)])
-async def create_generation(payload: GenerationRequest, request: Request,
-                            response: Response) -> GenerationAccepted:
+             summary="근거리 인물 이미지 생성 접수",
+             responses={
+                 200: {"model": GenerationAccepted, "description": "입력 품질 거절 (INPUT_REJECTED)"},
+                 400: {"model": ApiError, "description": "잘못된 Content-Length"},
+                 401: {"model": ApiError, "description": "인증 실패"},
+                 404: {"model": ApiError, "description": "UNKNOWN_PRESET"},
+                 413: {"model": ApiError, "description": "요청 본문 크기 초과"},
+                 429: {"model": ApiError, "description": "QUEUE_FULL"},
+             },
+             dependencies=[Depends(require_api_key)])
+def create_generation(payload: GenerationRequest, request: Request,
+                      response: Response) -> GenerationAccepted:
+    # CPU 이미지 검사·디코딩은 threadpool에서 실행해 상태 조회를 막지 않는다.
     settings = get_settings()
     store = _store(request)
 
@@ -81,27 +91,29 @@ async def create_generation(payload: GenerationRequest, request: Request,
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                             detail=ReasonCode.QUEUE_FULL.value) from None
 
-    return GenerationAccepted(job_id=job.job_id, status=job.status)
+    # worker가 이미 실행을 시작했어도 접수 응답은 계약대로 QUEUED를 반환한다.
+    return GenerationAccepted(job_id=job.job_id, status=JobStatus.QUEUED)
 
 
 @router.get("/api/v1/generations/{job_id}",
             response_model=GenerationResult,
+            summary="작업 상태 및 결과 조회",
+            description="기본 설정에서는 결과 이미지를 한 번만 반환합니다. 수신 후 보관·전달하고 조회를 종료하세요.",
+            responses={401: {"model": ApiError, "description": "인증 실패"},
+                       404: {"model": ApiError, "description": "작업 없음"}},
             dependencies=[Depends(require_api_key)])
-async def get_generation(job_id: str, request: Request) -> GenerationResult:
+def get_generation(job_id: str, request: Request) -> GenerationResult:
     store = _store(request)
     try:
-        job = store.get(job_id)
+        job = store.read_result(
+            job_id, include_rejected=get_settings().output_quality.return_rejected_image)
     except JobNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="job not found") from None
 
     result: ImagePayload | None = None
-    if job.status is JobStatus.SUCCEEDED or (
-            job.status is JobStatus.OUTPUT_REJECTED
-            and get_settings().output_quality.return_rejected_image):
-        data = store.take_result(job_id)
-        if data is not None:
-            result = ImagePayload.from_bytes(data, job.result_mime)
+    if job.result_bytes is not None:
+        result = ImagePayload.from_bytes(job.result_bytes, job.result_mime)
 
     return GenerationResult(
         job_id=job.job_id, status=job.status, reason_code=job.reason_code,
@@ -112,8 +124,12 @@ async def get_generation(job_id: str, request: Request) -> GenerationResult:
 @router.delete("/api/v1/generations/{job_id}",
                response_model=CancelAccepted,
                status_code=status.HTTP_202_ACCEPTED,
+               summary="작업 취소 요청",
+               responses={401: {"model": ApiError, "description": "인증 실패"},
+                          404: {"model": ApiError, "description": "작업 없음"},
+                          409: {"model": ApiError, "description": "이미 종료된 작업"}},
                dependencies=[Depends(require_api_key)])
-async def cancel_generation(job_id: str, request: Request) -> CancelAccepted:
+def cancel_generation(job_id: str, request: Request) -> CancelAccepted:
     store = _store(request)
     try:
         job = store.cancel(job_id)
