@@ -20,7 +20,7 @@ def main() -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:8077")
     parser.add_argument("--face", required=True, type=Path)
     parser.add_argument("--preset", default="JOSEON_MALE_001",
-                        choices=["JOSEON_MALE_001", "JOSEON_FEMALE_001"])
+                        help="JOSEON_MALE_001~004 / JOSEON_FEMALE_001~004")
     parser.add_argument("--exhibit-id", default="EXHIBIT_001")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--poll-sec", type=float, default=2.0)

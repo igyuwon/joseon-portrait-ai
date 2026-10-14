@@ -82,7 +82,7 @@ class ImagePayload(BaseModel):
 
 
 class GenerationRequest(BaseModel):
-    """가이드 §4.1 POST 요청.
+    """가이드 §4.1 POST 요청. API 명세서 v0.1(IMG-001)과 같다.
 
     관람객 자유 프롬프트 필드는 두지 않는다. 의상·배경·프롬프트는 전부 서버 내부의
     승인된 preset_id로만 선택된다(§2.1 '중요', §11 완료 정의 첫 항목).

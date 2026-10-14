@@ -3,20 +3,40 @@
 가이드 §2.1의 권장안대로 클라이언트는 `preset_id`만 보내고, 의상·배경 이미지와
 프롬프트는 전부 서버 안에서 결정한다. 클라이언트가 이미지나 프롬프트를 치환할 수
 없어야 §11의 "승인된 ID 외 프리셋/자유 프롬프트 거부"를 만족한다.
+
+preset_id 하나가 의상 × 배경 조합 하나다(가이드 §2.4 "여러 배경 조합이 필요하면
+승인된 조합 ID를 추가"). ID의 MALE/FEMALE은 의상 계열 이름일 뿐 관람객 성별
+제한이 아니다. 누구나 어느 프리셋이든 고를 수 있으므로 프롬프트도 성별 표현 없이
+"the person"으로 쓴다.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 
 from ..config import get_settings
 
+
+class CostumeId(str, Enum):
+    NAVY_ROBE_GAT = "NAVY_ROBE_GAT"      # 남색 포 + 갓
+    RED_ROBE_GACHE = "RED_ROBE_GACHE"    # 붉은 포 + 가체·떨잠
+
+
+class BackgroundId(str, Enum):
+    PALACE_COURTYARD = "PALACE_COURTYARD"    # 궁궐 앞마당 (기본 배경)
+    PALACE_GATE = "PALACE_GATE"              # 궁궐 정문
+    THRONE_HALL = "THRONE_HALL"              # 정전 내부 어좌
+    HANOK_ALLEY = "HANOK_ALLEY"              # 기와집 골목
+
+
 # 가이드 §5의 고정 합성 프롬프트(PoC용). 프롬프트도 ID로 관리해서 어떤 버전으로
 # 생성했는지 추적할 수 있게 한다(§8-6 모델·프리셋 버전 기록).
 PROMPTS: dict[str, str] = {
-    # 검증된 문안(P1). compose_scene의 입력 순서 [배경, 얼굴, 의상]에 맞춰
-    # image 1 = 배경, image 2 = 얼굴, image 3 = 의상으로 참조한다.
+    # 검증된 문안(P1, V1)을 성별 중립으로 바꾼 것. compose_scene의 입력 순서
+    # [배경, 얼굴, 의상]에 맞춰 image 1 = 배경, image 2 = 얼굴, image 3 = 의상으로
+    # 참조한다.
     #
     # 조명·그림자·원근 지시를 일부러 넣지 않았다. 넣어도 모델이 알아서 잘 하고,
     # 넣으면 그만큼 얼굴 지시의 비중이 줄어 얼굴이 덜 닮게 나온다. 실제로 그 문구를
@@ -24,110 +44,176 @@ PROMPTS: dict[str, str] = {
     # 가까워졌다. 문구를 더하는 것이 아니라 덜어내는 쪽이 통했다.
     #
     # 얼굴 고정 문구는 맨 뒤에 둔다 — 뒤에 오는 문장이 더 세게 반영된다.
-    "JOSEON_ROYAL_PORTRAIT_V1": (
-        "Use image 1 as the scene. The man from image 2 stands on the stone path "
-        "at its centre, wearing the garments and headwear from image 3. "
-        "A waist-up portrait: his head and upper body fill most of the frame. "
-        "This is a photograph of the man in image 2 and of nobody else. His face "
+    #
+    # 성별 표현(man/woman, his/her)을 쓰지 않는다. 의상은 성별과 무관하게 고르므로
+    # 프롬프트가 성별을 단정하면 얼굴과 어긋날 수 있다. {placement}는 배경에 따라
+    # 채운다.
+    "JOSEON_ROYAL_PORTRAIT_V2": (
+        "Use image 1 as the scene. The person from image 2 {placement}, "
+        "wearing the garments and headwear from image 3. "
+        "A waist-up portrait: their head and upper body fill most of the frame. "
+        "This is a photograph of the person in image 2 and of nobody else. "
+        "Their face "
         "is copied from image 2 feature for feature: the same eye shape and the "
         "same distance between the eyes, the same eyelids and eye corners, the "
         "same eyebrow shape and thickness, the same nose length, width and tip, "
         "the same lips and mouth width, the same cheeks and their fullness, the "
         "same chin and jawline, the same face width and the same face length, "
-        "the same skin and the same age. Anyone who knows him recognises him "
+        "the same skin and the same age. Anyone who knows them recognises them "
         "instantly."
     ),
 }
 
 
-# 1단계(의상 입히기) 전용 프롬프트.
+# 1단계(의상 입히기) 전용 프롬프트. JOSEON_MODE=composite·twopass에서만 쓴다.
 #
-# 위 PROMPTS는 "얼굴+의상+배경을 한 번에" 그리는 전체 장면용이다. 실제 파이프라인은
-# 배경을 모델에 맡기지 않고 코드로 합성하므로(pipeline.py 참고), 1단계에는 배경
-# 이야기가 없는 별도 프롬프트를 쓴다. 배경을 함께 넣으면 모자가 흔들리고 인물이
-# 작아지는 문제가 반복됐다.
+# 위 PROMPTS는 "얼굴+의상+배경을 한 번에" 그리는 전체 장면용이다. 1단계는 배경
+# 없이 의상만 입히므로 배경 이야기가 없는 별도 프롬프트를 쓴다.
 #
 # 문구 규칙은 상위 폴더 README의 "프롬프트 설계 원칙"을 따른다. 특히 모자·신발의
 # 형태를 글로 묘사하지 않는다 — 레퍼런스 이미지가 이미 갖고 있고, 글로 쓰면 오히려
 # 망가진다. 의상에 실제로 모자가 있을 때만 "쓰고 있다"는 사실 한 문장을 덧붙인다.
 STAGE1_PROMPTS: dict[str, str] = {
-    "JOSEON_ROYAL_PORTRAIT_V1": (
+    "JOSEON_ROYAL_PORTRAIT_V2": (
         "A photorealistic full-body photograph of the person from the first "
         "photo, wearing the complete outfit from the second photo, standing "
         "against a plain light grey studio background with soft even frontal "
-        "light. He stands facing the camera, both feet planted, arms relaxed at "
-        "his sides, his whole body in frame from the top of his head down to his "
-        "shoes. The outfit is the outfit in the second photo, garment for "
+        "light. They stand facing the camera, both feet planted, arms relaxed at "
+        "their sides, their whole body in frame from the top of their head down "
+        "to their shoes. The outfit is the outfit in the second photo, garment for "
         "garment: the same colours at the same saturation, the same layers worn "
         "the same way, and every embroidered motif, patterned band and ornament "
         "in the same place at the same size. The only clothing in this picture "
-        "comes from the second photo. His face keeps the features it has in the "
+        "comes from the second photo. Their face keeps the features it has in the "
         "first photo, at the same age and the same proportions."
     ),
 }
 
+# 2단계(배경에 넣기) 전용 프롬프트. JOSEON_MODE=twopass에서만 쓴다.
+#
+# 얼굴과 의상은 1단계 결과(image 2)에 이미 정해져 있으므로 "image 2 그대로"만
+# 요구한다. 위치·구도 문장은 전체 장면 프롬프트와 같게 맞춰 결과를 비교할 수 있게
+# 했다. 얼굴 고정 문장은 맨 뒤에 둔다.
+STAGE2_PROMPTS: dict[str, str] = {
+    "JOSEON_ROYAL_PORTRAIT_V2": (
+        "Use image 1 as the scene. The person from image 2 {placement}. "
+        "A waist-up portrait: their head and upper body fill most of the frame. "
+        "They keep the garments and headwear they wear in image 2. "
+        "This is a photograph of the person in image 2 and of nobody else: the "
+        "same face, feature for feature, at the same age."
+    ),
+}
+
 # 의상에 머리장식이 포함된 프리셋. 1단계 프롬프트에 존재 사실만 덧붙인다.
-_HEADWEAR_CLAUSE = " He is also wearing the headwear from the second photo on his head."
+_HEADWEAR_CLAUSE = " They are also wearing the headwear from the second photo on their head."
+
+
+@dataclass(frozen=True)
+class _CostumeSpec:
+    image: str
+    has_headwear: bool = True
+
+
+# 의상 이미지는 3:4 세로다(§2.3). 성별 구분 없이 누구나 고를 수 있다.
+_COSTUMES: dict[CostumeId, _CostumeSpec] = {
+    CostumeId.NAVY_ROBE_GAT: _CostumeSpec("costume_male.png"),
+    CostumeId.RED_ROBE_GACHE: _CostumeSpec("costume_female.png"),
+}
+
+
+@dataclass(frozen=True)
+class _BackgroundSpec:
+    image: str
+    # 인물이 장면 어디에 서는지. 배경마다 바닥이 달라서 한 문구로 쓰면 돌길이 없는
+    # 배경에 돌길을 그려 넣는다.
+    placement: str
+
+
+# 배경 이미지는 3:4 세로다(§2.3). PALACE_COURTYARD 외 3종은 상위 폴더 data/place의
+# 가로 사진을 3:4로 자른 임시본으로, 출처·라이선스가 확인되지 않았고 해상도도 낮다.
+# 운영 전에 상업 이용이 가능한 고해상도 이미지로 같은 파일명에 교체할 것.
+#
+# 초가 마을(data/place/town_1.jpg)은 뺐다. 위치 문구·크롭·시드를 바꾼 5회 모두
+# 배경이 흰 스튜디오로 날아갔다(outputs/review/68_village_비교.png). 하늘이 넓은
+# 궁궐 정문은 정상이라 하늘 탓은 아니다. 다른 사진으로 다시 시험할 것.
+_BACKGROUNDS: dict[BackgroundId, _BackgroundSpec] = {
+    BackgroundId.PALACE_COURTYARD: _BackgroundSpec(
+        "background_palace.png", "stands on the stone path at its centre"),
+    BackgroundId.PALACE_GATE: _BackgroundSpec(
+        "background_palace_gate.png",
+        "stands on the stone path in front of the gate"),
+    BackgroundId.THRONE_HALL: _BackgroundSpec(
+        "background_throne_hall.png", "stands in front of the throne"),
+    BackgroundId.HANOK_ALLEY: _BackgroundSpec(
+        "background_hanok_alley.png",
+        "stands on the dirt road between the houses"),
+}
+
+_PROMPT_ID = "JOSEON_ROYAL_PORTRAIT_V2"
 
 
 @dataclass(frozen=True)
 class Preset:
     preset_id: str
-    gender_style: str
+    costume_id: CostumeId
+    background_id: BackgroundId
     costume_path: Path
     background_path: Path
     prompt_id: str
-    has_headwear: bool = True
+
+    @property
+    def _placement(self) -> str:
+        return _BACKGROUNDS[self.background_id].placement
 
     @property
     def prompt(self) -> str:
         """승인된 전체 장면 프롬프트(가이드 §5)."""
-        return PROMPTS[self.prompt_id]
+        return PROMPTS[self.prompt_id].format(placement=self._placement)
+
+    @property
+    def scene_prompt(self) -> str:
+        """2단계(배경에 넣기)용 프롬프트."""
+        return STAGE2_PROMPTS[self.prompt_id].format(placement=self._placement)
 
     @property
     def costume_prompt(self) -> str:
         """1단계(의상 입히기)용 프롬프트."""
         base = STAGE1_PROMPTS[self.prompt_id]
-        return base + _HEADWEAR_CLAUSE if self.has_headwear else base
+        return base + _HEADWEAR_CLAUSE if _COSTUMES[self.costume_id].has_headwear else base
 
 
 class UnknownPresetError(LookupError):
     """승인 목록에 없는 preset_id."""
 
 
-# 가이드 §2.4 / §5의 등록 예시. 운영 승격 전 시안이다.
-_PRESET_SPECS: dict[str, dict[str, object]] = {
-    "JOSEON_MALE_001": {
-        "gender_style": "male",
-        "costume": "costume_male.png",
-        "background": "background_palace.png",
-        "prompt_id": "JOSEON_ROYAL_PORTRAIT_V1",
-        "has_headwear": True,
-    },
-    "JOSEON_FEMALE_001": {
-        "gender_style": "female",
-        "costume": "costume_female.png",
-        "background": "background_palace.png",
-        "prompt_id": "JOSEON_ROYAL_PORTRAIT_V1",
-        "has_headwear": True,
-    },
+# 승인된 preset_id. API 명세서 v0.1의 예시 ID가 _001(궁궐 앞마당)이고, 같은 규칙으로
+# 배경마다 번호를 붙인다.
+_PRESET_SPECS: dict[str, tuple[CostumeId, BackgroundId]] = {
+    "JOSEON_MALE_001": (CostumeId.NAVY_ROBE_GAT, BackgroundId.PALACE_COURTYARD),
+    "JOSEON_MALE_002": (CostumeId.NAVY_ROBE_GAT, BackgroundId.PALACE_GATE),
+    "JOSEON_MALE_003": (CostumeId.NAVY_ROBE_GAT, BackgroundId.THRONE_HALL),
+    "JOSEON_MALE_004": (CostumeId.NAVY_ROBE_GAT, BackgroundId.HANOK_ALLEY),
+    "JOSEON_FEMALE_001": (CostumeId.RED_ROBE_GACHE, BackgroundId.PALACE_COURTYARD),
+    "JOSEON_FEMALE_002": (CostumeId.RED_ROBE_GACHE, BackgroundId.PALACE_GATE),
+    "JOSEON_FEMALE_003": (CostumeId.RED_ROBE_GACHE, BackgroundId.THRONE_HALL),
+    "JOSEON_FEMALE_004": (CostumeId.RED_ROBE_GACHE, BackgroundId.HANOK_ALLEY),
 }
 
 
 @lru_cache(maxsize=1)
 def _registry() -> dict[str, Preset]:
     assets = get_settings().assets_dir
-    registry: dict[str, Preset] = {}
-    for preset_id, spec in _PRESET_SPECS.items():
-        registry[preset_id] = Preset(
+    return {
+        preset_id: Preset(
             preset_id=preset_id,
-            gender_style=str(spec["gender_style"]),
-            costume_path=assets / str(spec["costume"]),
-            background_path=assets / str(spec["background"]),
-            prompt_id=str(spec["prompt_id"]),
-            has_headwear=bool(spec.get("has_headwear", True)),
+            costume_id=costume_id,
+            background_id=background_id,
+            costume_path=assets / _COSTUMES[costume_id].image,
+            background_path=assets / _BACKGROUNDS[background_id].image,
+            prompt_id=_PROMPT_ID,
         )
-    return registry
+        for preset_id, (costume_id, background_id) in _PRESET_SPECS.items()
+    }
 
 
 def get_preset(preset_id: str) -> Preset:

@@ -1,14 +1,15 @@
 # 백엔드 연동 API
 
-기본 구도는 근거리이며 생성된 얼굴을 그대로 사용한다. 백엔드가 사진과 프리셋 ID를
-보내면 AI 서버가 작업 ID를 발급한다. 백엔드는 약 2초 간격으로 결과를 조회한다.
+서비스 백엔드와 합의한 **API 명세서 v0.1(IMG-API-001)** 과 같은 동작이다. 백엔드가
+사진과 프리셋 ID를 보내면 AI 서버가 작업 ID를 발급한다. 백엔드는 약 2초 간격으로
+결과를 조회한다.
 
 ## 실행
 
-프로젝트 디렉터리에서 실행한다. 인증키는 서비스 백엔드와 동일하게 설정한다.
+프로젝트 디렉터리에서 실행한다. 명세서 v0.1은 인증 없이 연동하므로
+`JOSEON_API_KEYS`를 설정하지 않는다. 이때는 서버를 내부망에서만 열어야 한다.
 
 ```bash
-export JOSEON_API_KEYS='<서비스 백엔드와 공유할 키>'
 CUDA_VISIBLE_DEVICES=2 JOSEON_STUB_GENERATOR=0 JOSEON_MODE=compose \
   ../.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8077 --workers 1
 ```
@@ -18,7 +19,7 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 작업이 사라진다. `/health`는 프로세스와 큐 상태를 확인하며 모델 사전 로딩을 보장하지
 않는다. 최초 생성 요청에서 모델을 적재한다.
 
-- Swagger UI: `/docs` (`Authorize`에 API 키 입력)
+- Swagger UI: `/docs`
 - OpenAPI: `/openapi.json`
 
 ## 엔드포인트
@@ -30,9 +31,9 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 | `DELETE /api/v1/generations/{job_id}` | 작업 ID | 202 취소 접수 |
 | `GET /health` | 없음 | 200 `status`, `queued`, `running` |
 
-생성·조회·취소에는 `X-API-Key` 헤더를 사용한다. 생성 요청은
-`Content-Type: application/json`이다. `JOSEON_API_KEYS`가 비어 있으면 개발용으로
-인증이 꺼진다. HTTP 오류는 `{"detail":"사유"}`이며 422의 `detail`은 검증 오류 배열이다.
+생성 요청은 `Content-Type: application/json`이다. 인증 헤더는 없다. 나중에 인증을
+다시 쓰기로 하면 서버에 `JOSEON_API_KEYS`를 설정하고 백엔드가 `X-API-Key` 헤더를
+보내면 된다(코드 수정 불필요). HTTP 오류는 `{"detail":"사유"}`이며 422의 `detail`은 검증 오류 배열이다.
 
 ## 생성 요청·응답
 
@@ -40,7 +41,7 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 |---|---|---|---|
 | `exhibit_id` | string | O | 서비스가 정하는 전시 ID, 1~64자 |
 | `experience_type` | string | O | `JOSEON_PORTRAIT` 등 체험 구분, 1~64자 |
-| `preset_id` | string | O | `JOSEON_MALE_001` / `JOSEON_FEMALE_001` |
+| `preset_id` | string | O | 아래 프리셋 목록 중 하나 |
 | `face_image.mime_type` | string | O | `image/jpeg` / `image/png` |
 | `face_image.data_base64` | string | O | 접두사 없는 Base64 |
 
@@ -56,8 +57,21 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 }
 ```
 
-의상·배경·프롬프트는 서버에서 결정한다. `prompt` 등 추가 최상위 필드는 422로
-거절한다. 본문은 Base64를 포함해 기본 12 MiB 이하여야 한다. 입력 사진의 짧은 변은
+| `preset_id` | 의상 | 배경 |
+|---|---|---|
+| `JOSEON_MALE_001` | 남색 포 + 갓 | 궁궐 앞마당 |
+| `JOSEON_MALE_002` | 남색 포 + 갓 | 궁궐 정문 |
+| `JOSEON_MALE_003` | 남색 포 + 갓 | 정전 내부 어좌 앞 |
+| `JOSEON_MALE_004` | 남색 포 + 갓 | 기와집 골목 |
+| `JOSEON_FEMALE_001` | 붉은 포 + 가체·떨잠 | 궁궐 앞마당 |
+| `JOSEON_FEMALE_002` | 붉은 포 + 가체·떨잠 | 궁궐 정문 |
+| `JOSEON_FEMALE_003` | 붉은 포 + 가체·떨잠 | 정전 내부 어좌 앞 |
+| `JOSEON_FEMALE_004` | 붉은 포 + 가체·떨잠 | 기와집 골목 |
+
+MALE/FEMALE은 의상 계열 이름이며 관람객 성별 제한이 아니다. 누구나 어느 프리셋이든
+고를 수 있다. 의상·배경 이미지와 프롬프트는 `preset_id`로 서버가 결정한다.
+등록되지 않은 `preset_id`는 404 `UNKNOWN_PRESET`, 필수 필드 누락·`prompt` 등
+허용하지 않는 필드는 422로 거절한다. 본문은 Base64를 포함해 기본 12 MiB 이하여야 한다. 입력 사진의 짧은 변은
 기본 480px 이상이어야 하며 얼굴 수·크기·흐림·포즈 검사도 통과해야 한다.
 
 서버는 생성 직전에 입력 사진을 얼굴 중심으로 잘라 쓴다. 전신·반신 사진을 보내도
@@ -127,11 +141,11 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}` 또는 `CANCEL_REQUESTED`를
 | HTTP 코드 | 의미 |
 |---|---|
 | 400 | 잘못된 Content-Length |
-| 401 | 인증키 누락·불일치 |
-| 404 | `UNKNOWN_PRESET` 또는 `job not found` |
+| 401 | 인증키 누락·불일치 (`JOSEON_API_KEYS`를 설정한 경우만) |
+| 404 | `UNKNOWN_PRESET`(생성) 또는 `job not found`(조회·취소) |
 | 409 | 이미 종료된 작업 취소 |
 | 413 | 본문 크기 초과 |
-| 422 | 요청 스키마·Base64 오류 |
+| 422 | 필수 필드 누락, 잘못된 Base64, 허용하지 않는 필드 |
 | 429 | `QUEUE_FULL` |
 
 생성 POST를 다시 보내면 새 작업이 만들어진다. 현재 멱등키는 지원하지 않는다.
@@ -140,7 +154,6 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}` 또는 `CANCEL_REQUESTED`를
 ## 실행 가능한 연동 예제
 
 ```bash
-export JOSEON_API_KEY='<서버와 동일한 키>'
 ../.venv/bin/python scripts/smoke_api.py \
   --base-url http://127.0.0.1:8077 \
   --face tests/fixtures/selfie.jpg --preset JOSEON_MALE_001 \

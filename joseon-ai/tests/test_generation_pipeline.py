@@ -12,7 +12,8 @@ from app.schemas import JobStatus, QualityReport, ReasonCode
 from app.services import output_quality
 from app.services.generator import (GenerationError, StubGenerator,
                                     build_generator)
-from app.services.preset_registry import (UnknownPresetError, get_preset,
+from app.services.preset_registry import (BackgroundId, CostumeId,
+                                          UnknownPresetError, get_preset,
                                           list_presets, verify_assets)
 from app.workers.gpu_worker import GpuWorker
 
@@ -20,7 +21,50 @@ from app.workers.gpu_worker import GpuWorker
 # ------------------------------------------------------------------ 프리셋
 
 def test_registered_presets():
-    assert list_presets() == ["JOSEON_FEMALE_001", "JOSEON_MALE_001"]
+    """명세서 v0.1의 예시 ID를 포함해 의상 × 배경 조합이 모두 등록된다."""
+    presets = list_presets()
+    assert {"JOSEON_MALE_001", "JOSEON_FEMALE_001"} <= set(presets)
+    assert len(presets) == len(CostumeId) * len(BackgroundId)
+    combos = {(get_preset(p).costume_id, get_preset(p).background_id) for p in presets}
+    assert len(combos) == len(presets)
+
+
+def test_spec_example_presets_use_palace_courtyard():
+    male = get_preset("JOSEON_MALE_001")
+    female = get_preset("JOSEON_FEMALE_001")
+    assert male.costume_id is CostumeId.NAVY_ROBE_GAT
+    assert female.costume_id is CostumeId.RED_ROBE_GACHE
+    assert male.background_id is female.background_id is BackgroundId.PALACE_COURTYARD
+
+
+def test_prompts_have_no_gendered_words():
+    """의상은 성별과 무관하게 고르므로 프롬프트가 성별을 단정하지 않는다."""
+    gendered = {"man", "woman", "he", "she", "him", "her", "his", "hers"}
+    for preset_id in list_presets():
+        preset = get_preset(preset_id)
+        for prompt in (preset.prompt, preset.costume_prompt, preset.scene_prompt):
+            words = set(prompt.lower().replace(".", " ").replace(",", " ")
+                        .replace(":", " ").split())
+            assert not words & gendered, (preset_id, words & gendered)
+
+
+def test_costume_selects_costume_image_only():
+    navy = get_preset("JOSEON_MALE_001")
+    red = get_preset("JOSEON_FEMALE_001")
+    assert navy.costume_path != red.costume_path
+    assert navy.background_path == red.background_path
+    assert navy.prompt == red.prompt
+
+
+def test_background_selects_image_and_placement():
+    presets = [get_preset(f"JOSEON_FEMALE_00{i}") for i in range(1, 5)]
+    assert len({p.background_path for p in presets}) == len(BackgroundId)
+    assert len({p.prompt for p in presets}) == len(BackgroundId)
+    assert all(p.costume_path == presets[0].costume_path for p in presets)
+    # 돌길이 없는 배경에 돌길을 지시하지 않는다.
+    alley = get_preset("JOSEON_MALE_004")
+    assert alley.background_id is BackgroundId.HANOK_ALLEY
+    assert "stone path" not in alley.prompt
 
 
 def test_preset_assets_exist():
@@ -29,14 +73,13 @@ def test_preset_assets_exist():
 
 def test_preset_carries_fixed_prompt():
     preset = get_preset("JOSEON_MALE_001")
-    assert preset.gender_style == "male"
     assert preset.costume_path.exists()
     assert preset.background_path.exists()
     # 프롬프트는 서버가 들고 있고 클라이언트가 바꿀 수 없다(§2.1).
     # image 1/2/3 번호가 compose_scene의 입력 순서와 맞아야 한다.
     assert "image 1" in preset.prompt and "image 3" in preset.prompt
     # 얼굴 고정 문구가 맨 뒤에 있어야 한다(뒤쪽 문장이 더 세게 반영된다).
-    assert preset.prompt.rstrip().endswith("recognises him instantly.")
+    assert preset.prompt.rstrip().endswith("recognises them instantly.")
 
 
 def test_unknown_preset_raises():
@@ -80,7 +123,7 @@ def test_diffusion_generator_is_configured():
     assert 0.0 < generator.person_height <= 1.0
 
 
-@pytest.mark.parametrize("mode", ["compose", "composite"])
+@pytest.mark.parametrize("mode", ["compose", "composite", "twopass"])
 @pytest.mark.parametrize("preset_id", ["JOSEON_MALE_001", "JOSEON_FEMALE_001"])
 def test_generated_face_is_preserved(monkeypatch, mode, preset_id):
     """이전 얼굴 교체 설정이 남아 있어도 생성 결과를 그대로 전달한다."""
@@ -102,10 +145,24 @@ def test_generated_face_is_preserved(monkeypatch, mode, preset_id):
     monkeypatch.setattr(pipeline, "compose_scene", lambda **kwargs: generated)
     monkeypatch.setattr(pipeline, "wear_costume", lambda **kwargs: generated)
     monkeypatch.setattr(pipeline, "place_on_background", place_on_background)
+    monkeypatch.setattr(pipeline, "place_in_scene", place_on_background)
 
     output = build_generator(use_stub=False).generate(
         Image.new("RGB", (32, 48)), get_preset(preset_id))
     assert output.image is (generated if mode == "compose" else composed)
+
+
+def test_unknown_mode_fails_at_startup(monkeypatch):
+    monkeypatch.setenv("JOSEON_MODE", "twopas")
+    with pytest.raises(ValueError):
+        build_generator(use_stub=False)
+
+
+def test_twopass_prompt_matches_background():
+    preset = get_preset("JOSEON_FEMALE_004")
+    assert preset.scene_prompt.startswith(
+        "Use image 1 as the scene. The person from image 2 stands on the dirt road")
+    assert "image 3" not in preset.scene_prompt    # 2단계 입력은 [배경, 인물] 두 장
 
 
 # ------------------------------------------------------------------ 얼굴 크롭

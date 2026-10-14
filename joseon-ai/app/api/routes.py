@@ -9,6 +9,7 @@
                          판정 결과이고 서비스가 재촬영 화면으로 분기해야 하므로
                          2xx + reason_code로 돌려준다.
          404           — 승인되지 않은 preset_id
+         422           — 필수 필드 누락, 잘못된 Base64, 허용하지 않는 필드
          413           — 본문 초과
          429           — 대기열 포화
   GET    200           — 상태 조회(모든 상태)
@@ -57,7 +58,7 @@ def create_generation(payload: GenerationRequest, request: Request,
 
     # 승인된 preset_id만 허용한다(§11 완료 정의 1번).
     try:
-        get_preset(payload.preset_id)
+        preset = get_preset(payload.preset_id)
     except UnknownPresetError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail=ReasonCode.UNKNOWN_PRESET.value) from None
@@ -75,7 +76,7 @@ def create_generation(payload: GenerationRequest, request: Request,
 
     if decoded is None:
         job = store.record_rejected_input(
-            preset_id=payload.preset_id, exhibit_id=payload.exhibit_id,
+            preset_id=preset.preset_id, exhibit_id=payload.exhibit_id,
             experience_type=payload.experience_type, input_quality=report)
         response.status_code = status.HTTP_200_OK
         return GenerationAccepted(job_id=job.job_id, status=job.status,
@@ -83,7 +84,7 @@ def create_generation(payload: GenerationRequest, request: Request,
 
     try:
         job = store.enqueue(
-            preset_id=payload.preset_id, exhibit_id=payload.exhibit_id,
+            preset_id=preset.preset_id, exhibit_id=payload.exhibit_id,
             experience_type=payload.experience_type,
             face_image=decoded.image, face_box=decoded.face_box,
             input_quality=report)

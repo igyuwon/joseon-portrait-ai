@@ -2,8 +2,7 @@
 
 가이드 §3: "어떤 모델이 3장 이미지와 프롬프트를 한 번에 안정적으로 처리하는지는
 PoC로 검증해야 한다." 그래서 모델을 직접 부르지 않고 Generator 프로토콜 뒤에 두어
-교체 가능하게 만든다. 현재 후보는 상위 폴더의 synthesize_qwen.py / synthesize.py로
-검증한 파이프라인이다.
+교체 가능하게 만든다. 현재는 pipeline.py의 Qwen-Image-Edit-2509 경로를 쓴다.
 
 StubGenerator는 GPU 없이 API·큐·취소·품질검사를 테스트하기 위한 더미다. 실제
 추론을 돌리지 않고 배경 위에 의상을 합성한 이미지를 즉석에서 만든다.
@@ -126,9 +125,13 @@ class DiffusionGenerator:
 
         # "compose": 세 장을 한 번에 넣어 장면 전체를 생성(기본).
         # "composite": 의상만 생성하고 배경은 코드로 합성.
+        # "twopass": 의상만 생성하고 배경은 모델로 한 번 더 합성.
         # compose가 조명·그림자가 일관돼 훨씬 자연스럽다. composite은 배경을
         # 픽셀 단위로 보존해야 하거나 인물 크기를 정확히 통제해야 할 때 쓴다.
         self.mode = os.environ.get("JOSEON_MODE", "compose")
+        if self.mode not in {"compose", "composite", "twopass"}:
+            # 오타로 엉뚱한 경로를 타지 않도록 기동 시점에 막는다.
+            raise ValueError(f"알 수 없는 JOSEON_MODE: {self.mode}")
 
     def generate(self, face: Image.Image, preset: Preset,
                  face_box: tuple[int, int, int, int] | None = None
@@ -156,7 +159,17 @@ class DiffusionGenerator:
                     face=face, costume=costume, background=background,
                     prompt=preset.prompt, steps=self.steps,
                     guidance=self.guidance, seed=self.seed)
-            else:
+            elif self.mode == "twopass":
+                # 얼굴·의상을 먼저 확정한 뒤 모델이 배경 조명 아래 다시 그린다.
+                # 모델 호출이 2회라 compose의 약 2배가 걸린다.
+                person = pipeline.wear_costume(
+                    face=face, costume=costume, prompt=preset.costume_prompt,
+                    steps=self.steps, guidance=self.guidance, seed=self.seed)
+                final = pipeline.place_in_scene(
+                    person=person, background=background,
+                    prompt=preset.scene_prompt, steps=self.steps,
+                    guidance=self.guidance, seed=self.seed)
+            elif self.mode == "composite":
                 # 대안 경로: 의상만 생성하고 배경은 코드로 합성한다. 배경을 픽셀
                 # 단위로 보존해야 할 때 쓴다. 대신 조명이 배경과 어긋난다.
                 person = pipeline.wear_costume(

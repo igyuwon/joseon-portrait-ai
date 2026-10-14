@@ -1,11 +1,16 @@
 """API 계약 (가이드 §4)."""
 from __future__ import annotations
 
+import base64
+import io
 import time
 
+import pytest
 from conftest import make_request
+from PIL import Image
 
 from app.schemas import JobStatus, ReasonCode
+from app.services.preset_registry import get_preset
 
 
 def _wait_terminal(client, job_id, timeout=20.0):
@@ -31,6 +36,34 @@ def test_unknown_preset_rejected(client, selfie_bytes):
                                              mime="image/jpeg"))
     assert response.status_code == 404
     assert response.json()["detail"] == ReasonCode.UNKNOWN_PRESET.value
+
+
+@pytest.mark.parametrize("change", [
+    {"preset_id": None},                       # 필수 필드 누락
+    {"costume_id": "NAVY_ROBE_GAT"},           # 허용하지 않는 필드
+    {"gender": "MALE"},                        # 허용하지 않는 필드
+])
+def test_invalid_request_is_422(client, selfie_bytes, change):
+    payload = make_request(selfie_bytes, mime="image/jpeg")
+    payload.update(change)
+    payload = {k: v for k, v in payload.items() if v is not None}
+    assert client.post("/api/v1/generations", json=payload).status_code == 422
+
+
+def test_preset_selects_costume_and_background(client, selfie_bytes):
+    """preset_id에 따라 다른 의상·배경으로 생성한다."""
+    response = client.post("/api/v1/generations", json=make_request(
+        selfie_bytes, preset_id="JOSEON_FEMALE_004", mime="image/jpeg"))
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    assert client.app.state.job_store.get(job_id).preset_id == "JOSEON_FEMALE_004"
+
+    final = _wait_terminal(client, job_id)
+    assert final["status"] == JobStatus.SUCCEEDED.value, final
+    # StubGenerator는 배경 이미지 크기 그대로 결과를 만든다.
+    result = Image.open(io.BytesIO(base64.b64decode(final["result"]["data_base64"])))
+    assert result.size == Image.open(
+        get_preset("JOSEON_FEMALE_004").background_path).size
 
 
 def test_free_prompt_field_is_rejected(client, selfie_bytes):

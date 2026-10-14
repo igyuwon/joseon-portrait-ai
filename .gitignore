@@ -11,6 +11,7 @@
 joseon-ai/outputs/
 joseon-ai/tests/fixtures/selfie.jpg
 joseon-ai/assets/john.jpeg
+joseon-ai/assets/won.jpeg
 .pytest_cache/
 __pycache__/
 *.pyc

@@ -24,8 +24,9 @@ async def require_api_key(
 ) -> None:
     """설정에 키가 등록돼 있을 때만 검사한다.
 
-    키를 비워 두면 인증이 꺼진다. 개발 환경 전용이며, 운영 배포 시 JOSEON_API_KEYS를
-    반드시 설정해야 한다(main.py 기동 로그에서 경고한다).
+    키를 비워 두면 인증이 꺼진다. API 명세서 v0.1은 인증 없이 연동하기로 해서 키를
+    비워 두고 운영한다. 이때는 서버를 내부망에서만 열어야 한다(main.py 기동 로그에서
+    경고한다). 인증을 다시 쓰려면 JOSEON_API_KEYS만 설정하면 된다.
     """
     keys = get_settings().security.api_keys
     if not keys:

@@ -17,8 +17,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-# 상위 폴더의 검증된 구현을 재사용한다. 알고리즘을 복제하면 양쪽이 갈라지므로
-# 저수준 헬퍼만 가져다 쓰고, 조립(파일 입출력 없이)만 여기서 한다.
+# composite 경로는 상위 폴더 composite.py의 저수준 헬퍼를 재사용한다. 알고리즘을
+# 복제하면 양쪽이 갈라지므로 조립(파일 입출력 없이)만 여기서 한다.
 SYNTHETIC_DIR = Path(os.environ.get(
     "JOSEON_SYNTHETIC_DIR",
     Path(__file__).resolve().parents[3]))
@@ -27,11 +27,16 @@ if str(SYNTHETIC_DIR) not in sys.path:
 
 # Qwen-Image-Edit-2509 (Apache 2.0). klein은 FLUX Non-Commercial License라
 # 운영 환경에서 쓸 수 없어 교체했다. 트랜스포머만 GGUF 양자화본을 쓰고 나머지
-# 구성요소는 공식 저장소에서 받는다(synthesize_qwen.load_pipeline이 처리).
+# 구성요소는 공식 저장소에서 받는다(_load_qwen).
 #
 # Lightning LoRA(Apache 2.0)로 40스텝 → 4스텝. CFG까지 끄면 688초 → 59초다.
 # 품질 손실은 얼굴 정체성 쪽에 몰리는데, 그 부분은 프롬프트로 보완한다.
 MODEL_ID = os.environ.get("JOSEON_MODEL_ID", "Qwen/Qwen-Image-Edit-2509")
+GGUF_REPO = "unsloth/Qwen-Image-Edit-2509-GGUF"
+GGUF_FILE_TEMPLATE = "qwen-image-edit-2509-{quant}.gguf"
+# 트랜스포머 bf16은 약 40GB라 24GB GPU에 들어가지 않는다. Q6_K(16.8GB)가 24GB에서
+# 텍스트 인코더 오프로드와 함께 돌릴 수 있는 가장 높은 품질이다.
+DEFAULT_QUANT = "Q6_K"
 LIGHTNING_REPO = "lightx2v/Qwen-Image-Lightning"
 LIGHTNING_FILE = ("Qwen-Image-Edit-2509/"
                   "Qwen-Image-Edit-2509-Lightning-{steps}steps-V1.0-bf16.safetensors")
@@ -40,6 +45,34 @@ LIGHTNING_FILE = ("Qwen-Image-Edit-2509/"
 # 입력 얼굴 사진 해상도를 따라가 저해상도로 생성된다.
 STAGE1_WIDTH = 896
 STAGE1_HEIGHT = 1152
+
+
+def _load_qwen(quant: str):
+    """트랜스포머만 GGUF로, 나머지 컴포넌트는 원본 저장소에서 받아 조립한다.
+
+    상위 폴더 synthesize_qwen.load_pipeline과 같은 구성이다. 그 파일은 실험
+    스크립트라 저장소에 포함되지 않으므로 여기에 옮겨 둔다.
+    """
+    import torch
+    from diffusers import (GGUFQuantizationConfig, QwenImageEditPlusPipeline,
+                           QwenImageTransformer2DModel)
+    from huggingface_hub import hf_hub_download
+
+    gguf_path = hf_hub_download(repo_id=GGUF_REPO,
+                                filename=GGUF_FILE_TEMPLATE.format(quant=quant))
+    # 저장은 양자화된 상태로 두고 계산할 때만 bf16으로 푼다.
+    transformer = QwenImageTransformer2DModel.from_single_file(
+        gguf_path,
+        quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16),
+        torch_dtype=torch.bfloat16,
+        config=MODEL_ID,
+        subfolder="transformer",
+    )
+    pipeline = QwenImageEditPlusPipeline.from_pretrained(
+        MODEL_ID, transformer=transformer, torch_dtype=torch.bfloat16)
+    # 24GB GPU 1장에 올리기 위한 모듈 단위 오프로드.
+    pipeline.enable_model_cpu_offload()
+    return pipeline
 
 
 class _Lazy:
@@ -55,11 +88,10 @@ class _Lazy:
         if self._pipeline is None or self._steps != steps:
             with self._lock:
                 if self._pipeline is None or self._steps != steps:
-                    import synthesize_qwen as sq
                     from huggingface_hub import hf_hub_download
 
-                    pipeline = sq.load_pipeline(
-                        os.environ.get("JOSEON_QUANT", sq.DEFAULT_QUANT))
+                    pipeline = _load_qwen(
+                        os.environ.get("JOSEON_QUANT", DEFAULT_QUANT))
                     if steps in (4, 8):
                         pipeline.load_lora_weights(hf_hub_download(
                             LIGHTNING_REPO, LIGHTNING_FILE.format(steps=steps)))
@@ -142,21 +174,29 @@ def compose_scene(face: Image.Image, costume: Image.Image,
     대가로 인물이 작아진다. 프롬프트로 키울 수 있지만, 자연스러움이 우선이라면
     감수할 만하다는 판단이다.
     """
-    import torch
+    width, height = _scene_size(background)
+    # 입력 순서 [배경, 얼굴, 의상]은 프롬프트의 image 1/2/3 번호와 일치해야 한다.
+    return _edit([background, face, costume], prompt, steps=steps,
+                 guidance=guidance, seed=seed, width=width, height=height)
 
-    pipeline = _lazy_pipeline.get(steps)
+
+def _scene_size(background: Image.Image) -> tuple[int, int]:
     # 출력 크기는 배경 프리셋의 "비율"만 따르고 크기는 설정값을 쓴다. 프리셋 이미지를
     # 클로즈업으로 잘라 쓰면 원본이 작아지는데, 그 크기를 그대로 따라가면 출력이
     # 저해상도가 되어 출력 품질 검사에 걸린다. 실측상 생성 시간은 해상도에 거의
     # 비례하지 않으므로(0.55MP 51초 vs 2.41MP 65초) 크게 잡아도 손해가 없다.
     target_h = int(os.environ.get("JOSEON_OUTPUT_HEIGHT", 1440))
-    height = _round16(target_h)
-    width = _round16(int(target_h * background.width / background.height))
+    return (_round16(int(target_h * background.width / background.height)),
+            _round16(target_h))
 
-    # 입력 순서 [배경, 얼굴, 의상]은 프롬프트의 image 1/2/3 번호와 일치해야 한다.
+
+def _edit(images: list[Image.Image], prompt: str, *, steps: int, guidance: float,
+          seed: int, width: int, height: int) -> Image.Image:
+    import torch
+
+    pipeline = _lazy_pipeline.get(steps)
     kwargs = dict(
-        image=[background.convert("RGB"), face.convert("RGB"),
-               costume.convert("RGB")],
+        image=[image.convert("RGB") for image in images],
         prompt=prompt,
         num_inference_steps=steps,
         true_cfg_scale=guidance,
@@ -173,28 +213,32 @@ def compose_scene(face: Image.Image, costume: Image.Image,
     return output.images[0]
 
 
-# ------------------------------------------------- 대안 경로: 의상만 생성 후 코드 합성
+# ------------------------------------------- 대안 경로: 의상만 먼저 생성 후 배경 합성
 
 def wear_costume(face: Image.Image, costume: Image.Image, prompt: str,
                  steps: int, guidance: float, seed: int) -> Image.Image:
-    """배경 없이 의상만 입힌다.
+    """배경 없이 의상만 입힌다. composite·twopass 경로의 1단계다.
 
-    입력 순서 [얼굴, 의상]은 실험으로 정했다. klein은 뒤에 오는 이미지가 더 세게
-    반영되므로, 의상을 뒤에 둬서 프리셋 충실도를 높인다.
+    입력 순서 [얼굴, 의상]은 실험으로 정했다. 의상을 뒤에 둬서 프리셋 충실도를
+    높인다.
     """
-    import torch
+    return _edit([face, costume], prompt, steps=steps, guidance=guidance,
+                 seed=seed, width=STAGE1_WIDTH, height=STAGE1_HEIGHT)
 
-    pipeline = _lazy_pipeline.get(steps)
-    output = pipeline(
-        image=[face.convert("RGB"), costume.convert("RGB")],
-        prompt=prompt,
-        num_inference_steps=steps,
-        guidance_scale=guidance,
-        height=STAGE1_HEIGHT,
-        width=STAGE1_WIDTH,
-        generator=torch.Generator(device="cpu").manual_seed(seed),
-    )
-    return output.images[0]
+
+def place_in_scene(person: Image.Image, background: Image.Image, prompt: str,
+                   steps: int, guidance: float, seed: int) -> Image.Image:
+    """1단계 인물을 모델로 배경에 넣는다. twopass 경로의 2단계다.
+
+    코드 합성(place_on_background)은 배경을 픽셀 그대로 지키지만 조명이 어긋나
+    오려 붙인 티가 난다. 여기서는 모델이 인물을 장면 조명 아래 다시 그린다.
+    얼굴과 의상이 이미 한 장에 정해져 있어서, compose처럼 세 장을 한꺼번에 주는
+    것보다 모델이 신경 쓸 것이 적다.
+    """
+    width, height = _scene_size(background)
+    # 입력 순서 [배경, 인물]은 프롬프트의 image 1/2 번호와 일치해야 한다.
+    return _edit([background, person], prompt, steps=steps, guidance=guidance,
+                 seed=seed, width=width, height=height)
 
 
 def place_on_background(person: Image.Image, place: Image.Image, *,

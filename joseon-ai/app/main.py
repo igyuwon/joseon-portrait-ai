@@ -35,8 +35,8 @@ async def lifespan(app: FastAPI):
 
     if not settings.security.api_keys:
         logger.warning(
-            "JOSEON_API_KEYS가 비어 있어 인증이 꺼져 있습니다. 개발 환경에서만 "
-            "사용하십시오(가이드 §8-2).")
+            "JOSEON_API_KEYS가 비어 있어 인증이 꺼져 있습니다(API 명세서 v0.1). "
+            "서버를 내부망에서만 여십시오(가이드 §8-2).")
     if settings.use_stub_generator:
         logger.warning("StubGenerator로 동작합니다. 실제 추론이 수행되지 않습니다.")
 

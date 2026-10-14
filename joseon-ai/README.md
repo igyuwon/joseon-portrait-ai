@@ -2,8 +2,8 @@
 
 `joseon_ai_implementation_guide.md`(설계 초안)를 따라 구현한 FastAPI 비동기 작업 API.
 
-얼굴 사진 1장과 승인된 `preset_id`를 받아, 서버가 보관한 의상·배경 프리셋과 고정
-프롬프트로 조선시대 인물 합성 이미지를 생성한다.
+얼굴 사진 1장과 승인된 `preset_id`를 받아, 서버가 보관한 의상·배경
+프리셋과 고정 프롬프트로 조선시대 인물 합성 이미지를 생성한다.
 
 ## 빠르게 실행
 
@@ -48,7 +48,7 @@ app/
 ├─ config.py                임계값·시간제한 (전부 환경변수)
 ├─ services/
 │  ├─ input_quality.py      얼굴 수·크기·흐림·포즈 (OpenCV, CPU)
-│  ├─ preset_registry.py    승인된 preset_id → 의상·배경·프롬프트
+│  ├─ preset_registry.py    preset_id(의상 × 배경) → 의상·배경·프롬프트
 │  ├─ generator.py          추론 wrapper (Stub / Diffusion)
 │  └─ output_quality.py     얼굴 검출·정체성·안전성
 ├─ workers/gpu_worker.py    별도 스레드, 생성 타임아웃 감시
@@ -60,9 +60,19 @@ app/
 
 ### preset_id만 받는다
 
-가이드 §2.1의 권장안이다. 클라이언트가 의상·배경 이미지나 프롬프트를 치환할 수
-없어야 통제형 조건에 부합한다. `GenerationRequest`에 `extra="forbid"`를 걸어
-`prompt` 같은 임의 필드를 보내면 422로 거절한다.
+가이드 §2.1의 권장안이자 API 명세서 v0.1의 형식이다. 클라이언트가 의상·배경
+이미지나 프롬프트를 치환할 수 없어야 통제형 조건에 부합한다. `GenerationRequest`에
+`extra="forbid"`를 걸어 `prompt` 같은 임의 필드를 보내면 422로 거절한다.
+
+preset_id 하나가 의상 × 배경 조합 하나다(`JOSEON_MALE_001`~`004`,
+`JOSEON_FEMALE_001`~`004`). MALE/FEMALE은 의상 계열 이름일 뿐 관람객 성별 제한이
+아니라서, 프롬프트도 성별 표현 없이 "the person / their"로 쓴다.
+
+### 인증은 꺼 두고 운영한다
+
+API 명세서 v0.1에서 인증을 빼기로 했다. `JOSEON_API_KEYS`를 비워 두면 인증이
+꺼지며, 이때 서버는 내부망에서만 열어야 한다. 인증 코드는 남아 있으므로 키만
+설정하면 다시 켜진다.
 
 ### 입력 미달이면 GPU를 쓰지 않는다
 
@@ -148,13 +158,25 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
 
 ## 프리셋 자산
 
-| preset_id | 의상 | 배경 |
+| 의상 | 파일 | preset_id |
 |---|---|---|
-| `JOSEON_MALE_001` | `assets/costume_male.png` | `assets/background_palace.png` |
-| `JOSEON_FEMALE_001` | `assets/costume_female.png` | `assets/background_palace.png` |
+| 남색 포 + 갓 | `assets/costume_male.png` | `JOSEON_MALE_00x` |
+| 붉은 포 + 가체·떨잠 | `assets/costume_female.png` | `JOSEON_FEMALE_00x` |
 
-`data/man.png`, `data/woman.png`, `data/background.png`를 복사한 것이다. 셋 다
-1086×1448(3:4)로 §2.3의 비율 요구를 만족한다. 테스트가 비율을 검사한다.
+| 번호 | 배경 | 파일 | 출처 |
+|---|---|---|---|
+| `001` | 궁궐 앞마당 | `assets/background_palace.png` | 기존 배경 |
+| `002` | 궁궐 정문 | `assets/background_palace_gate.png` | `data/place/catle.jpg` 3:4 크롭 |
+| `003` | 정전 어좌 앞 | `assets/background_throne_hall.png` | `data/place/catle_in.jpg` 3:4 크롭 |
+| `004` | 기와 골목 | `assets/background_hanok_alley.png` | `data/place/town_2.jpg` 3:4 크롭 |
+
+모든 자산은 3:4로 §2.3의 비율 요구를 만족하며 테스트가 비율을 검사한다.
+
+**궁궐 앞마당 외 배경 3종은 임시본이다.** 출처·라이선스가 확인되지 않았고 가로
+사진을 잘라 해상도가 낮다(249×333~320×427). 초가 마을(`data/place/town_1.jpg`)은
+문구·크롭·시드를 바꿔도 매번 배경이 흰색으로 날아가 제외했다
+(`outputs/review/68_village_비교.png`). 운영 전에 상업 이용이 가능한 고해상도
+이미지로 같은 파일명에 교체해야 한다.
 
 **운영 승격 전 §6 체크리스트로 검수해야 한다.** 특히 신발 포함 여부, 머리장식이
 같은 이미지 안에 있는지, 검정 부품이 배경과 대비되는지, 복식 고증 오류가 없는지는
