@@ -76,17 +76,14 @@ def create_generation(payload: GenerationRequest, request: Request,
 
     if decoded is None:
         job = store.record_rejected_input(
-            preset_id=preset.preset_id, exhibit_id=payload.exhibit_id,
-            experience_type=payload.experience_type, input_quality=report)
+            preset_id=preset.preset_id, input_quality=report)
         response.status_code = status.HTTP_200_OK
         return GenerationAccepted(job_id=job.job_id, status=job.status,
                                   reason_code=job.reason_code)
 
     try:
         job = store.enqueue(
-            preset_id=preset.preset_id, exhibit_id=payload.exhibit_id,
-            experience_type=payload.experience_type,
-            face_image=decoded.image, face_box=decoded.face_box,
+            preset_id=preset.preset_id, face_image=decoded.image, face_box=decoded.face_box,
             input_quality=report)
     except QueueFullError:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,

@@ -87,8 +87,6 @@ def client():
 def make_request(face_png: bytes, preset_id: str = "JOSEON_MALE_001",
                  mime: str = "image/png") -> dict:
     return {
-        "exhibit_id": "EXHIBIT_001",
-        "experience_type": "JOSEON_PORTRAIT",
         "preset_id": preset_id,
         "face_image": {"mime_type": mime, "data_base64": b64(face_png)},
     }

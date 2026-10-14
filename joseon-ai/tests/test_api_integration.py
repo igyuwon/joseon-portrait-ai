@@ -19,8 +19,7 @@ from conftest import make_request
 
 def enqueue(store):
     return store.enqueue(
-        preset_id="JOSEON_MALE_001", exhibit_id="EXHIBIT_001",
-        experience_type="JOSEON_PORTRAIT", face_image=Image.new("RGB", (64, 64)),
+        preset_id="JOSEON_MALE_001", face_image=Image.new("RGB", (64, 64)),
         face_box=(0, 0, 32, 32), input_quality=QualityReport(passed=True))
 
 

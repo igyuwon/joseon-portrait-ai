@@ -242,8 +242,7 @@ def test_worker_runs_job_end_to_end():
     worker.start()
     try:
         job = store.enqueue(
-            preset_id="JOSEON_MALE_001", exhibit_id="E",
-            experience_type="JOSEON_PORTRAIT",
+            preset_id="JOSEON_MALE_001",
             face_image=Image.new("RGB", (300, 400), (210, 180, 160)),
             face_box=(50, 50, 120, 120),
             input_quality=QualityReport(passed=True))
@@ -273,8 +272,7 @@ def test_generation_timeout(monkeypatch):
     worker.start()
     try:
         job = store.enqueue(
-            preset_id="JOSEON_MALE_001", exhibit_id="E",
-            experience_type="JOSEON_PORTRAIT",
+            preset_id="JOSEON_MALE_001",
             face_image=Image.new("RGB", (300, 400)), face_box=(0, 0, 50, 50),
             input_quality=QualityReport(passed=True))
 

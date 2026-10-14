@@ -42,6 +42,8 @@ def test_unknown_preset_rejected(client, selfie_bytes):
     {"preset_id": None},                       # 필수 필드 누락
     {"costume_id": "NAVY_ROBE_GAT"},           # 허용하지 않는 필드
     {"gender": "MALE"},                        # 허용하지 않는 필드
+    {"exhibit_id": "EXHIBIT_001"},             # 명세서 v0.1 이후 제거된 필드
+    {"experience_type": "JOSEON_PORTRAIT"},    # 명세서 v0.1 이후 제거된 필드
 ])
 def test_invalid_request_is_422(client, selfie_bytes, change):
     payload = make_request(selfie_bytes, mime="image/jpeg")

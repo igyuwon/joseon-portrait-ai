@@ -88,8 +88,6 @@ class GenerationRequest(BaseModel):
     승인된 preset_id로만 선택된다(§2.1 '중요', §11 완료 정의 첫 항목).
     """
 
-    exhibit_id: str = Field(min_length=1, max_length=64)
-    experience_type: str = Field(min_length=1, max_length=64)
     preset_id: str = Field(min_length=1, max_length=64)
     face_image: ImagePayload
 

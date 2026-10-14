@@ -15,8 +15,7 @@ def _store(**kwargs) -> JobStore:
 
 
 def _enqueue(store: JobStore):
-    return store.enqueue(preset_id="JOSEON_MALE_001", exhibit_id="E",
-                         experience_type="JOSEON_PORTRAIT",
+    return store.enqueue(preset_id="JOSEON_MALE_001",
                          face_image=Image.new("RGB", (64, 64)),
                          face_box=(0, 0, 32, 32),
                          input_quality=QualityReport(passed=True))

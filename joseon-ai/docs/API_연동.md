@@ -39,16 +39,12 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 
 | 필드 | 타입 | 필수 | 값 |
 |---|---|---|---|
-| `exhibit_id` | string | O | 서비스가 정하는 전시 ID, 1~64자 |
-| `experience_type` | string | O | `JOSEON_PORTRAIT` 등 체험 구분, 1~64자 |
 | `preset_id` | string | O | 아래 프리셋 목록 중 하나 |
 | `face_image.mime_type` | string | O | `image/jpeg` / `image/png` |
 | `face_image.data_base64` | string | O | 접두사 없는 Base64 |
 
 ```json
 {
-  "exhibit_id": "EXHIBIT_001",
-  "experience_type": "JOSEON_PORTRAIT",
   "preset_id": "JOSEON_MALE_001",
   "face_image": {
     "mime_type": "image/jpeg",
@@ -121,11 +117,46 @@ MALE/FEMALE은 의상 계열 이름이며 관람객 성별 제한이 아니다. 
 | `CANCEL_REQUESTED` | 결과 노출 중단, 취소 완료 확인 |
 | `CANCELLED` | 조회 종료 |
 
-`reason_code`는 입력 검사에서는 `FACE_NOT_DETECTED`, `MULTIPLE_FACES`,
-`IMAGE_BLURRY`, `FACE_TOO_SMALL`, `INVALID_FACE_POSE`, `INVALID_IMAGE`,
-`IMAGE_TOO_SMALL`, `UNSUPPORTED_MIME`이고, 출력 검사에서는
-`IDENTITY_MISMATCH`, `OUTPUT_QUALITY_LOW`, `UNSAFE_OUTPUT`이다.
-생성 실패는 `GENERATION_ERROR`, 시간 초과·취소는 해당 상태와 동일한 코드다.
+### reason_code 값
+
+작업이 정상 완료되지 않았을 때 사유를 담는다. `QUEUED`, `RUNNING`, `SUCCEEDED`이면
+`null`이다. 판정 기준값은 운영 데이터를 보고 조정하는 초안이며, 기준값이 바뀌어도
+코드 값은 바뀌지 않는다.
+
+**입력품질 거절** (`status = INPUT_REJECTED`, 생성 접수 HTTP 200)
+
+검사는 아래 순서로 하며 처음 걸린 사유 하나만 반환한다.
+
+| 순서 | reason_code | 판정 조건 (기본값) | 서비스 처리 | 설정 |
+|---|---|---|---|---|
+| 1 | `UNSUPPORTED_MIME` | mime_type이 image/jpeg, image/png가 아님 | 요청 오류, 백엔드 확인 (재촬영 아님) | — |
+| 2 | `INVALID_IMAGE` | 이미지 디코딩 실패 또는 총 픽셀 4,000만 초과 | 요청 오류, 백엔드 확인 (재촬영 아님) | `JOSEON_MAX_IMAGE_PIXELS` |
+| 3 | `IMAGE_TOO_SMALL` | 이미지 짧은 변 480px 미만 | 재촬영 (해상도) | `JOSEON_MIN_IMAGE_SIDE` |
+| 4 | `FACE_NOT_DETECTED` | 얼굴 미검출 | 재촬영: 얼굴이 보이게 | — |
+| 5 | `MULTIPLE_FACES` | 얼굴 2개 이상 | 재촬영: 한 명만 | `JOSEON_MAX_FACES` |
+| 6 | `FACE_TOO_SMALL` | 얼굴 크기가 이미지 짧은 변의 12% 미만 | 재촬영: 더 가까이 | `JOSEON_MIN_FACE_RATIO` |
+| 7 | `IMAGE_BLURRY` | 얼굴 영역 선명도 기준 미달 | 재촬영: 흔들림 없이 | `JOSEON_MIN_BLUR_VARIANCE` |
+| 8 | `INVALID_FACE_POSE` | 얼굴 좌우 회전 25° 또는 기울기 20° 초과 | 재촬영: 정면 응시 | `JOSEON_MAX_YAW_DEG`, `JOSEON_MAX_ROLL_DEG` |
+
+**출력 판정** (`status = OUTPUT_REJECTED`)
+
+| reason_code | 판정 조건 (기본값) | 서비스 처리 | 설정 |
+|---|---|---|---|
+| `OUTPUT_QUALITY_LOW` | 결과 짧은 변 768px 미만 또는 결과에서 얼굴 미검출 | 기본 결과물 전환 | `JOSEON_MIN_OUTPUT_SIDE`, `JOSEON_OUTPUT_REQUIRE_FACE` |
+| `IDENTITY_MISMATCH` | 입력 얼굴과의 유사도 0.35 미만 (대리 지표) | 기본 결과물 전환 | `JOSEON_MIN_IDENTITY` |
+| `UNSAFE_OUTPUT` | 안전성 검사 불합격. **현재 미구현이라 발생하지 않는 예약값** | 기본 결과물 전환 | — |
+
+**생성 실패·시간 초과·취소**
+
+| status | reason_code | 조건 (기본값) | 서비스 처리 | 설정 |
+|---|---|---|---|---|
+| `GENERATION_FAILED` | `GENERATION_ERROR` | 모델 실행 오류 | 기본 결과물 전환 | — |
+| `QUEUE_TIMEOUT` | `QUEUE_TIMEOUT` | 대기열에서 180초 초과 | 기본 결과물 전환 | `JOSEON_QUEUE_TIMEOUT_SEC` |
+| `GENERATION_TIMEOUT` | `GENERATION_TIMEOUT` | 생성 300초 초과 | 기본 결과물 전환 | `JOSEON_GENERATION_TIMEOUT_SEC` |
+| `CANCELLED` | `CANCELLED` | 취소 완료 | 체험 종료 | — |
+
+`UNKNOWN_PRESET`(404), `QUEUE_FULL`(429)은 작업이 만들어지지 않는 HTTP 오류의
+`detail` 값이며 reason_code로는 나오지 않는다(「취소·오류」 참고).
 
 **기본 결과 반환은 1회다.** 성공 응답을 받은 백엔드는 즉시 PNG로 디코딩해 보관·전달한다.
 다음 조회는 `SUCCEEDED`여도 `result: null`이다. 여러 소비자가 직접 조회하지 말고
@@ -150,6 +181,23 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}` 또는 `CANCEL_REQUESTED`를
 
 생성 POST를 다시 보내면 새 작업이 만들어진다. 현재 멱등키는 지원하지 않는다.
 조회 실패와 생성 실패를 구분하고, 일시적인 조회 오류 때문에 POST를 다시 보내지 않는다.
+
+## 서버 상태 (`GET /health`)
+
+```json
+{"status": "ok", "queued": 0, "running": 1}
+```
+
+| 필드 | 값 |
+|---|---|
+| `status` | `ok` — 서버 프로세스가 동작 중이고 요청을 받을 수 있음. 현재 다른 값은 없다 |
+| `queued` | 대기 중인 작업 수 |
+| `running` | 생성 중인 작업 수 (취소 처리 중 포함) |
+
+- 연결 실패나 타임아웃이면 서버 이상으로 판단한다.
+- `ok`는 프로세스 상태만 뜻한다. 모델은 첫 생성 요청에서 적재하므로 기동 직후 첫
+  요청은 약 2분 걸릴 수 있다.
+- 인증 없이 호출한다.
 
 ## 실행 가능한 연동 예제
 

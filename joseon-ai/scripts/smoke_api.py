@@ -21,7 +21,6 @@ def main() -> int:
     parser.add_argument("--face", required=True, type=Path)
     parser.add_argument("--preset", default="JOSEON_MALE_001",
                         help="JOSEON_MALE_001~004 / JOSEON_FEMALE_001~004")
-    parser.add_argument("--exhibit-id", default="EXHIBIT_001")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--poll-sec", type=float, default=2.0)
     parser.add_argument("--timeout-sec", type=float, default=600.0)
@@ -39,8 +38,6 @@ def main() -> int:
     key = os.environ.get("JOSEON_API_KEY")
     headers = {"X-API-Key": key} if key else {}
     payload = {
-        "exhibit_id": args.exhibit_id,
-        "experience_type": "JOSEON_PORTRAIT",
         "preset_id": args.preset,
         "face_image": {"mime_type": mime,
                        "data_base64": base64.b64encode(args.face.read_bytes()).decode("ascii")},
