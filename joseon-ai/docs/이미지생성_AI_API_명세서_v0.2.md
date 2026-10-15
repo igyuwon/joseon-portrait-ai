@@ -26,6 +26,7 @@ version: v0.2
 |---|---|---|---|---|---|
 | v0.1 | 2026-10-14 | 최초 작성 | - | 딥비전스 | - |
 | v0.2 | 2026-10-14 | 요청 필드 exhibit_id·experience_type 삭제, 프리셋 목록·reason_code 값·/health status 값·결과 수신 규칙 정의 | 미정의 항목 요청, 연동 필드 정리 | 딥비전스 | - |
+| v0.3 | 2026-10-15 | 입력품질 거절 사유 EYES_NOT_DETECTED 추가 (표 1-13 순서 8, INVALID_FACE_POSE는 9로) | 눈이 가려진 입력은 생성 결과가 본인으로 보이지 않음 (액세서리 실측) | 딥비전스 | - |
 
 <!-- hwpx:ignore-end -->
 
@@ -249,7 +250,8 @@ reason_code는 작업이 정상 완료되지 않았을 때 사유를 담는다. 
 | 5 | MULTIPLE_FACES | 얼굴 2개 이상 | 재촬영 안내: 한 명만 |
 | 6 | FACE_TOO_SMALL | 얼굴 크기가 이미지 짧은 변의 12% 미만 | 재촬영 안내: 더 가까이 |
 | 7 | IMAGE_BLURRY | 얼굴 영역 선명도 기준 미달 | 재촬영 안내: 흔들림 없이 |
-| 8 | INVALID_FACE_POSE | 얼굴 좌우 회전 25° 또는 기울기 20° 초과 | 재촬영 안내: 정면 응시 |
+| 8 | EYES_NOT_DETECTED | 두 눈이 검출되지 않음 (선글라스·손·머리카락 등으로 가려짐) | 재촬영 안내: 눈이 보이게 |
+| 9 | INVALID_FACE_POSE | 얼굴 좌우 회전 25° 또는 기울기 20° 초과 | 재촬영 안내: 정면 응시 |
 
 표제목: <표 1-14> 출력 판정 사유 (status = OUTPUT_REJECTED) {#tbl-1-14 style=basic}
 

@@ -54,6 +54,15 @@ def selfie_bytes() -> bytes:
 
 
 @pytest.fixture
+def glasses_photo_bytes() -> bytes:
+    """안경을 쓴 실제 사진. 없으면 해당 테스트는 건너뛴다."""
+    path = ROOT / "assets" / "john.jpeg"
+    if not path.exists():
+        pytest.skip("assets/john.jpeg 가 없습니다")
+    return path.read_bytes()
+
+
+@pytest.fixture
 def blank_image_bytes() -> bytes:
     """얼굴이 없는 이미지."""
     return png_bytes(Image.new("RGB", (800, 1000), (200, 200, 200)))

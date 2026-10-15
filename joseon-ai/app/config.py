@@ -49,6 +49,11 @@ class InputQualityConfig:
     # 화면 내 기울기(roll) 허용치(도). 두 눈을 잇는 선의 각도.
     max_roll_deg: float = field(
         default_factory=lambda: _env_float("JOSEON_MAX_ROLL_DEG", 20.0))
+    # 두 눈이 검출되지 않으면 거부할지(EYES_NOT_DETECTED). 선글라스 등으로 눈이
+    # 가려진 입력은 모델이 눈을 지어내므로 본인으로 보이지 않는다. 끄면 포즈 판정만
+    # 건너뛰고 통과시킨다.
+    require_eyes: bool = field(
+        default_factory=lambda: _env_bool("JOSEON_REQUIRE_EYES", True))
     # 원본 이미지 최소 해상도(짧은 변).
     min_image_side: int = field(
         default_factory=lambda: _env_int("JOSEON_MIN_IMAGE_SIDE", 480))

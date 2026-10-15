@@ -25,6 +25,7 @@ from ..schemas import QualityReport, ReasonCode
 
 _face_cascade: cv2.CascadeClassifier | None = None
 _eye_cascade: cv2.CascadeClassifier | None = None
+_eye_cascade_passes: list[list[cv2.CascadeClassifier]] | None = None
 
 
 def _cascades() -> tuple[cv2.CascadeClassifier, cv2.CascadeClassifier]:
@@ -35,6 +36,26 @@ def _cascades() -> tuple[cv2.CascadeClassifier, cv2.CascadeClassifier]:
             base + "haarcascade_frontalface_default.xml")
         _eye_cascade = cv2.CascadeClassifier(base + "haarcascade_eye.xml")
     return _face_cascade, _eye_cascade
+
+
+def _eye_cascades() -> list[list[cv2.CascadeClassifier]]:
+    """눈 분류기를 시도 순서대로. 앞 단계에서 한 쌍을 찾으면 뒤는 돌지 않는다.
+
+    1. 기본 눈 분류기
+    2. 안경용 눈 분류기 — 안경 쓴 얼굴, 웃어서 가늘어진 눈
+    3. 왼눈·오른눈 분류기 한 쌍 — 챙 그늘 등으로 한쪽 눈의 대비가 낮을 때
+    """
+    global _eye_cascade_passes
+    _, eye_cascade = _cascades()
+    if _eye_cascade_passes is None:
+        base = cv2.data.haarcascades
+        _eye_cascade_passes = [
+            [eye_cascade],
+            [cv2.CascadeClassifier(base + "haarcascade_eye_tree_eyeglasses.xml")],
+            [cv2.CascadeClassifier(base + "haarcascade_lefteye_2splits.xml"),
+             cv2.CascadeClassifier(base + "haarcascade_righteye_2splits.xml")],
+        ]
+    return _eye_cascade_passes
 
 
 @dataclass
@@ -87,25 +108,85 @@ def _blur_variance(gray: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
-def _estimate_pose(gray_face: np.ndarray) -> tuple[float, float] | None:
+# 눈 검출은 얼굴 박스를 이 폭으로 맞춘 뒤 한다. Haar 눈 분류기는 20px 안팎의 창으로
+# 학습돼 있어 얼굴이 작으면(150px대) 눈이 검출 하한에 걸리고, 얼굴이 크면 느리고
+# 오검출이 는다. 폭을 고정하면 입력 해상도와 무관하게 같은 조건에서 판정한다.
+_EYE_DETECT_WIDTH = 320
+# 정면 얼굴 박스에서 눈은 위쪽 20~45% 높이에 있다. 입꼬리(75% 아래)는 좌우로
+# 떨어져 있어 눈 쌍으로 오인될 수 있으므로 그 위에서 자른다. 콧구멍은 들어오지만
+# 간격이 좁아 _pair_eyes에서 걸러진다.
+_EYE_ROI_FRACTION = 0.70
+
+
+def _pair_eyes(boxes, roi_w: int) -> tuple[tuple[float, float],
+                                          tuple[float, float]] | None:
+    """검출 박스 가운데 왼눈·오른눈으로 볼 수 있는 한 쌍을 고른다.
+
+    왼쪽 절반과 오른쪽 절반에서 하나씩, 가로 간격이 얼굴 폭의 25~70%이고 높이 차가
+    간격의 35% 이내인 조합만 인정한다. 여러 조합이면 가장 수평인 쌍을 쓴다.
+    """
+    centers = [(x + w / 2, y + h / 2) for x, y, w, h in boxes]
+    best = None
+    for left in (c for c in centers if c[0] < roi_w / 2):
+        for right in (c for c in centers if c[0] >= roi_w / 2):
+            dx = right[0] - left[0]
+            dy = abs(right[1] - left[1])
+            if not (0.25 * roi_w <= dx <= 0.70 * roi_w) or dy > 0.35 * dx:
+                continue
+            tilt = dy / dx
+            if best is None or tilt < best[0]:
+                best = (tilt, left, right)
+    return None if best is None else (best[1], best[2])
+
+
+def _find_eyes(gray_face: np.ndarray) -> tuple[tuple[float, float],
+                                               tuple[float, float]] | None:
+    """얼굴 박스 안에서 두 눈의 중심을 찾는다(박스 기준 좌표). 못 찾으면 None.
+
+    기본 눈 분류기(haarcascade_eye)는 안경 쓴 얼굴, 특히 웃어서 눈이 가늘어진
+    얼굴에서 자주 실패한다(assets/john.jpeg가 그 예다). 그래서 실패하면 안경용
+    분류기, 그래도 실패하면 왼눈·오른눈 분류기로 다시 찾는다. 검출 전에 국소
+    대비 정규화(CLAHE)를 거쳐 모자 챙 그늘에 든 눈의 대비를 올린다. 선글라스처럼
+    눈 자체가 가려지면 어느 단계도 찾지 못한다 — 그게 이 함수로 거부하려는 경우다.
+
+    분류기 조합·ROI·minNeighbors는 실제 사진 3장(selfie, won, john)과 액세서리
+    합성 조건 7개(outputs/accessories)에서 선글라스만 떨어지고 나머지는 전부
+    통과하는 설정 가운데 가장 보수적인(minNeighbors=3) 것을 골랐다.
+    """
+    h, w = gray_face.shape[:2]
+    if w < 8 or h < 8:
+        return None
+    scale = _EYE_DETECT_WIDTH / w
+    roi = gray_face[: max(8, int(h * _EYE_ROI_FRACTION))]
+    roi = cv2.resize(roi, None, fx=scale, fy=scale,
+                     interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
+    roi = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4)).apply(roi)
+    roi_w = roi.shape[1]
+    min_size = (int(roi_w * 0.10),) * 2
+    max_size = (int(roi_w * 0.40),) * 2
+    for cascades in _eye_cascades():
+        boxes: list[tuple[int, int, int, int]] = []
+        for cascade in cascades:
+            found = cascade.detectMultiScale(
+                roi, scaleFactor=1.1, minNeighbors=3,
+                minSize=min_size, maxSize=max_size)
+            boxes.extend(tuple(int(v) for v in box) for box in found)
+        pair = _pair_eyes(boxes, roi_w)
+        if pair is not None:
+            (lx, ly), (rx, ry) = pair
+            return (lx / scale, ly / scale), (rx / scale, ry / scale)
+    return None
+
+
+def _estimate_pose(eyes: tuple[tuple[float, float], tuple[float, float]],
+                   face_w: int) -> tuple[float, float]:
     """눈 두 개로 roll(기울기)과 yaw(좌우 회전)를 근사한다.
 
     roll은 두 눈을 잇는 선의 각도다. yaw는 두 눈의 중점이 얼굴 박스 가로 중앙에서
     얼마나 벗어났는지로 근사한다. 옆을 볼수록 눈이 한쪽으로 몰린다.
-    눈을 두 개 못 찾으면 판정을 포기하고 None을 돌려준다(통과 처리).
     """
-    _, eye_cascade = _cascades()
-    eyes = eye_cascade.detectMultiScale(gray_face, scaleFactor=1.1,
-                                        minNeighbors=6, minSize=(16, 16))
-    if len(eyes) < 2:
-        return None
-    # 위쪽 두 개를 눈으로 본다(입·콧구멍 오검출 배제).
-    eyes = sorted(eyes, key=lambda e: e[1])[:2]
-    centers = sorted(((x + w / 2, y + h / 2) for x, y, w, h in eyes))
-    (lx, ly), (rx, ry) = centers
-
+    (lx, ly), (rx, ry) = eyes
     roll = float(np.degrees(np.arctan2(ry - ly, rx - lx)))
-    face_w = gray_face.shape[1]
     eye_mid_x = (lx + rx) / 2
     offset = (eye_mid_x - face_w / 2) / (face_w / 2)   # -1 ~ 1
     # 정면에서 벗어난 비율을 각도로 환산한다. 45도를 최대 편차로 본 선형 근사.
@@ -151,9 +232,18 @@ def check_face_image(image: Image.Image,
                                    reason_code=ReasonCode.IMAGE_BLURRY,
                                    metrics=metrics)
 
-    pose = _estimate_pose(face_gray)
-    if pose is not None:
-        roll, yaw = pose
+    # 눈이 둘 다 보여야 한다. 선글라스·손·머리카락 등으로 눈이 가려진 입력은 모델이
+    # 눈을 베낄 수 없어 지어낸 눈이 나오거나 가린 물건이 결과에 남는다. 그런 결과는
+    # 본인으로 보이지 않으므로 생성 전에 거부한다(outputs/accessories/README.md).
+    eyes = _find_eyes(face_gray)
+    metrics["eye_count"] = 2.0 if eyes is not None else 0.0
+    if eyes is None:
+        if config.require_eyes:
+            return None, QualityReport(passed=False,
+                                       reason_code=ReasonCode.EYES_NOT_DETECTED,
+                                       metrics=metrics)
+    else:
+        roll, yaw = _estimate_pose(eyes, w)
         metrics["roll_deg"] = roll
         metrics["yaw_deg"] = yaw
         if roll > config.max_roll_deg or yaw > config.max_yaw_deg:

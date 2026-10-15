@@ -192,6 +192,7 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
 | `JOSEON_MIN_FACE_RATIO` | `0.12` | 얼굴 최소 크기(짧은 변 대비) |
 | `JOSEON_MIN_BLUR_VARIANCE` | `60` | 라플라시안 분산 하한 |
 | `JOSEON_MAX_YAW_DEG` / `JOSEON_MAX_ROLL_DEG` | `25` / `20` | 포즈 허용치 |
+| `JOSEON_REQUIRE_EYES` | `1` | 두 눈이 검출되지 않으면 거부(`EYES_NOT_DETECTED`). 0이면 포즈 판정만 건너뜀 |
 | `JOSEON_MIN_IMAGE_SIDE` | `480` | 입력 최소 해상도 |
 | `JOSEON_MIN_IDENTITY` | `0.35` | 정체성 유사도 하한 |
 | `JOSEON_MIN_OUTPUT_SIDE` | `768` | 결과 최소 해상도 |

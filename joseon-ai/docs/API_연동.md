@@ -136,7 +136,8 @@ MALE/FEMALE은 의상 계열 이름이며 관람객 성별 제한이 아니다. 
 | 5 | `MULTIPLE_FACES` | 얼굴 2개 이상 | 재촬영: 한 명만 | `JOSEON_MAX_FACES` |
 | 6 | `FACE_TOO_SMALL` | 얼굴 크기가 이미지 짧은 변의 12% 미만 | 재촬영: 더 가까이 | `JOSEON_MIN_FACE_RATIO` |
 | 7 | `IMAGE_BLURRY` | 얼굴 영역 선명도 기준 미달 | 재촬영: 흔들림 없이 | `JOSEON_MIN_BLUR_VARIANCE` |
-| 8 | `INVALID_FACE_POSE` | 얼굴 좌우 회전 25° 또는 기울기 20° 초과 | 재촬영: 정면 응시 | `JOSEON_MAX_YAW_DEG`, `JOSEON_MAX_ROLL_DEG` |
+| 8 | `EYES_NOT_DETECTED` | 두 눈이 검출되지 않음 (선글라스·손·머리카락 등으로 가려짐) | 재촬영: 눈이 보이게 | `JOSEON_REQUIRE_EYES` (0이면 검사 생략) |
+| 9 | `INVALID_FACE_POSE` | 얼굴 좌우 회전 25° 또는 기울기 20° 초과 | 재촬영: 정면 응시 | `JOSEON_MAX_YAW_DEG`, `JOSEON_MAX_ROLL_DEG` |
 
 **출력 판정** (`status = OUTPUT_REJECTED`)
 
