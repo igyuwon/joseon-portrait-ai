@@ -43,6 +43,10 @@ class GenerationOutput:
 
 
 class Generator(Protocol):
+    def warm_up(self) -> None:
+        """모델을 미리 적재한다. 기동 직후 GpuWorker가 한 번 부른다(§5 준비 상태)."""
+        ...
+
     def generate(self, face: Image.Image, preset: Preset,
                  face_box: tuple[int, int, int, int] | None = None
                  ) -> GenerationOutput:
@@ -59,6 +63,9 @@ class StubGenerator:
 
     def __init__(self, delay_sec: float = 0.0) -> None:
         self.delay_sec = delay_sec
+
+    def warm_up(self) -> None:
+        return None   # 적재할 모델이 없다
 
     def generate(self, face: Image.Image, preset: Preset,
                  face_box: tuple[int, int, int, int] | None = None
@@ -132,6 +139,18 @@ class DiffusionGenerator:
         if self.mode not in {"compose", "composite", "twopass"}:
             # 오타로 엉뚱한 경로를 타지 않도록 기동 시점에 막는다.
             raise ValueError(f"알 수 없는 JOSEON_MODE: {self.mode}")
+
+    def warm_up(self) -> None:
+        """모델·LoRA를 지금 적재한다.
+
+        예전에는 첫 생성 요청에서 적재했는데, 그러면 기동 후 첫 관람객의 작업에 적재 시간
+        (캐시 있음 60~120초, 없으면 다운로드 수십 분)이 얹혀 300초 제한을 넘길 수 있었다.
+        서비스 쪽 요청(2026-10-20)으로 기동 시 적재로 바꿨다. 적재가 끝나기 전에는 /health가
+        준비 완료를 돌려주지 않는다(gpu_worker.GpuWorker.ready).
+        """
+        from . import pipeline
+
+        pipeline._lazy_pipeline.get(self.steps)
 
     def generate(self, face: Image.Image, preset: Preset,
                  face_box: tuple[int, int, int, int] | None = None
