@@ -206,6 +206,7 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
 | `JOSEON_MAX_REQUEST_BYTES` | `12582912` (12 MiB) | Base64 포함 본문 상한 |
 | `JOSEON_MODEL_ID` | `Qwen/Qwen-Image-Edit-2509` | 결과 메타데이터의 모델 ID |
 | `JOSEON_MODE` | `compose` | 장면 생성. `composite`는 의상 생성 후 배경 코드 합성 |
+| `JOSEON_STAGE0` | `1` | 입력 사진의 모자·선글라스·이어폰을 편집 모델로 먼저 지움(Stage 0, 약 +33초) |
 | `JOSEON_STEPS` | `4` | 추론 스텝 |
 | `JOSEON_SEED` | `2024` | 시드 고정(재현용) |
 | `JOSEON_PERSON_HEIGHT` | `0.88` | 인물 키(배경 높이 대비) |

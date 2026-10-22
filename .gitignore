@@ -9,6 +9,7 @@
 
 # joseon-ai 내부 제외 항목
 joseon-ai/outputs/
+joseon-ai/logs/
 joseon-ai/tests/fixtures/selfie.jpg
 joseon-ai/assets/john.jpeg
 joseon-ai/assets/won.jpeg

@@ -148,6 +148,48 @@ def face_crop(image: Image.Image, box: tuple[int, int, int, int], *,
                        int(left + crop_w), int(top + crop_h)))
 
 
+# ----------------------------------------------- Stage 0: 입력 사진의 액세서리 제거
+
+# 입력 사진의 모자·선글라스·이어폰을 편집 모델로 먼저 지울지. 기본 켬.
+STAGE0 = os.environ.get("JOSEON_STAGE0", "1").strip().lower() in {"1", "true", "yes", "on"}
+# 운영에서는 사진에 무엇이 있는지 모르므로 한 문장으로 전부 다룬다. 단일 이미지 편집
+# 지시에서는 지울 물건의 이름을 부르는 것이 정상 용법이다(compose 프롬프트의 "원하지
+# 않는 것은 이름을 부르지 않는다"는 세 장을 합성할 때의 규칙이다). "그 외는 그대로"를
+# 길게 적어 얼굴·옷·배경이 바뀌지 않게 잡는다.
+STAGE0_PROMPT = (
+    "Remove any hat, cap, headband, sunglasses and earphones this person is wearing, "
+    "and show their natural hair and bare ears instead. Everything else stays exactly "
+    "as it is: the same face with the same features and expression, the same skin, "
+    "the same clothes, the same pose, the same lighting and the same background."
+)
+# 편집 해상도. 입력 비율을 유지하며 이 면적에 맞춘다(3:4 크롭이면 896×1152).
+STAGE0_AREA = 896 * 1152
+
+
+def _fit_area(size: tuple[int, int], area: int) -> tuple[int, int]:
+    w, h = size
+    scale = (area / (w * h)) ** 0.5
+    return _round16(int(w * scale)), _round16(int(h * scale))
+
+
+def remove_accessories(face: Image.Image, *, steps: int, seed: int) -> Image.Image:
+    """입력 사진에서 모자·선글라스·이어폰을 지운 자연스러운 사진을 만든다.
+
+    왜 이렇게 하는가: 입력 사진에 있는 것은 결과에 그대로 복사된다(이어폰 → 결과 귀의
+    이어폰, 캡 → 가체 아래 캡). 프롬프트로는 못 지웠고(4변형 전부 실패), 입력에서
+    해당 영역을 덮거나 잘라내면 모자와 함께 정체성·구도까지 빠졌다(얼굴 타원 마스크는
+    won의 얼굴을 다른 사람으로 만들었다). 편집 모델로 "모자 없는 사진"을 만들어 주면
+    사진의 맥락이 그대로라 부작용 없이 물건만 사라진다
+    (outputs/prompt_faceonly, outputs/prompt_stage0 README).
+
+    같은 모델·같은 Lightning LoRA를 쓰므로 steps는 생성과 같은 값을 넘겨야 모델을 다시
+    올리지 않는다. 3090 Ti에서 약 33초.
+    """
+    width, height = _fit_area(face.size, STAGE0_AREA)
+    return _edit([face], STAGE0_PROMPT, steps=steps, guidance=1.0, seed=seed,
+                 width=width, height=height)
+
+
 # --------------------------------------------------------- 기본 경로: 한 번에 생성
 
 def _round16(value: int) -> int:

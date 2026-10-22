@@ -146,10 +146,50 @@ def test_generated_face_is_preserved(monkeypatch, mode, preset_id):
     monkeypatch.setattr(pipeline, "wear_costume", lambda **kwargs: generated)
     monkeypatch.setattr(pipeline, "place_on_background", place_on_background)
     monkeypatch.setattr(pipeline, "place_in_scene", place_on_background)
+    # Stage 0도 모델을 부르므로 막는다. 안 막으면 테스트가 실제 모델을 내려받는다.
+    monkeypatch.setattr(pipeline, "remove_accessories", lambda face, **kwargs: face)
 
     output = build_generator(use_stub=False).generate(
         Image.new("RGB", (32, 48)), get_preset(preset_id))
     assert output.image is (generated if mode == "compose" else composed)
+
+
+@pytest.mark.parametrize("stage0", [True, False])
+def test_stage0_runs_before_compose(monkeypatch, stage0):
+    """Stage 0가 켜져 있으면 편집본이 compose에 들어가고, 꺼져 있으면 호출되지 않는다."""
+    from app.services import pipeline
+
+    monkeypatch.setenv("JOSEON_MODE", "compose")
+    monkeypatch.setattr(pipeline, "STAGE0", stage0)
+    original = Image.new("RGB", (32, 48), (10, 20, 30))
+    edited = Image.new("RGB", (32, 48), (90, 90, 90))
+    seen = {}
+
+    def remove_accessories(face, *, steps, seed):
+        seen["face"] = face
+        seen["steps"] = steps
+        return edited
+
+    def compose_scene(*, face, **kwargs):
+        seen["composed_with"] = face
+        return Image.new("RGB", (32, 48))
+
+    monkeypatch.setattr(pipeline, "remove_accessories", remove_accessories)
+    monkeypatch.setattr(pipeline, "compose_scene", compose_scene)
+
+    generator = build_generator(use_stub=False)
+    output = generator.generate(original, get_preset("JOSEON_MALE_001"))
+
+    assert output.meta["stage0"] == str(stage0)
+    assert output.meta["prompt_id"] == "JOSEON_ROYAL_PORTRAIT_V3"
+    if stage0:
+        assert seen["face"] is original
+        # 생성과 같은 스텝 수를 써야 Lightning LoRA를 다시 올리지 않는다.
+        assert seen["steps"] == generator.steps
+        assert seen["composed_with"] is edited
+    else:
+        assert "face" not in seen
+        assert seen["composed_with"] is original
 
 
 def test_unknown_mode_fails_at_startup(monkeypatch):

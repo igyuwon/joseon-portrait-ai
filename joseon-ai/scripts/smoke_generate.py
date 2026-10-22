@@ -62,9 +62,19 @@ def main() -> int:
         print(f"2단계(배경)  {time.monotonic() - t1:6.1f}s")
         meta = {"generator": "diffusion(step-by-step)"}
     else:
+        # 운영 경로와 같게 입력 품질 검사의 얼굴 박스를 넘긴다. 안 넘기면 얼굴 크롭이
+        # 꺼진 채 돌아 실험 조건이 운영과 달라진다.
+        from app.config import InputQualityConfig
+        from app.services.input_quality import check_face_image
+
+        decoded, report = check_face_image(face, InputQualityConfig())
+        face_box = decoded.face_box if decoded is not None else None
+        if face_box is None:
+            print(f"얼굴 박스 없음({report.reason_code}): 크롭 없이 진행")
+
         generator = DiffusionGenerator(steps=args.steps, seed=args.seed)
         t0 = time.monotonic()
-        output = generator.generate(face, preset)
+        output = generator.generate(face, preset, face_box=face_box)
         final, meta = output.image, output.meta
         print(f"전체 {time.monotonic() - t0:.1f}s")
 

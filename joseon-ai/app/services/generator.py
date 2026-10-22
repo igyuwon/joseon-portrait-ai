@@ -153,6 +153,14 @@ class DiffusionGenerator:
             raise GenerationError(f"프리셋 자산을 열 수 없습니다: {exc}") from exc
 
         try:
+            # Stage 0: 모자·선글라스·이어폰을 편집 모델로 먼저 지운다. 입력에 있는 것은
+            # 결과에 복사되므로, 베낄 물건이 없는 사진을 만들어 넣는다. 크롭 뒤에 해야
+            # 모델이 볼 영역만 편집한다. 근거는 pipeline.remove_accessories 참고.
+            stage0 = False
+            if pipeline.STAGE0:
+                face = pipeline.remove_accessories(face, steps=self.steps, seed=self.seed)
+                stage0 = True
+
             if self.mode == "compose":
                 # 기본 경로: 세 장을 한 번에 넣어 장면 전체를 생성한다.
                 final = pipeline.compose_scene(
@@ -192,7 +200,8 @@ class DiffusionGenerator:
             meta={"generator": "diffusion", "model": pipeline.MODEL_ID,
                   "preset_id": preset.preset_id, "prompt_id": preset.prompt_id,
                   "steps": str(self.steps), "seed": str(self.seed),
-                  "mode": self.mode, "face_crop": str(cropped)},
+                  "mode": self.mode, "face_crop": str(cropped),
+                  "stage0": str(stage0)},
         )
 
 

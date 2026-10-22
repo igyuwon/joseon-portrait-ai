@@ -48,6 +48,13 @@ PROMPTS: dict[str, str] = {
     # 성별 표현(man/woman, his/her)을 쓰지 않는다. 의상은 성별과 무관하게 고르므로
     # 프롬프트가 성별을 단정하면 얼굴과 어긋날 수 있다. {placement}는 배경에 따라
     # 채운다.
+    #
+    # 입력 사진의 이어폰이 결과에 그대로 옮겨진다(tests/fixtures/selfie.jpg → 귀에
+    # 에어팟). 프롬프트로는 못 지운다 — 2026-10-15 같은 시드로 4가지를 시험했으나
+    # 전부 남았다: "Their ears are bare"를 얼굴 문구 앞/맨 끝에, "bare skin from the
+    # top of the ear down to the earlobe", 얼굴 복사 목록에 "the same bare ears".
+    # 얼굴 문구의 feature-for-feature 복사가 귀까지 끌고 가므로 문장 하나로는 못
+    # 이긴다. 지우려면 입력 전처리나 입력 거부로 풀어야 한다.
     "JOSEON_ROYAL_PORTRAIT_V2": (
         "Use image 1 as the scene. The person from image 2 {placement}, "
         "wearing the garments and headwear from image 3. "
@@ -104,6 +111,21 @@ STAGE2_PROMPTS: dict[str, str] = {
     ),
 }
 
+# V3 = V2의 첫 문장에 "배경은 인물 뒤에 있는 그대로"를 더한 것. 2026-10-19 시드 4 ×
+# 얼굴 2 × 프리셋 2(갓·가체) = 16장 × 변형 9종을 비교한 결과(outputs/prompt_v3*/README):
+# - 이 구절은 구도 문장이 배경을 날리는 상황(6/16)에서 소실을 0으로 막았고 부작용이
+#   없었다. V2 대비 구도 편차가 줄어(얼굴 높이 σ 64→45) 갓 잘림·전신 원경이 줄었다.
+# - 구도 문장("waist sits at the bottom edge" 등)은 어떤 형태든 가체에서 얼굴을 image 3의
+#   빈 얼굴로 바꾸고 어깨만 키운다. 인물 크기는 프롬프트로 키우지 않는다.
+# - 얼굴 목록을 한 문장으로 줄이면 의상 충실도가 무너진다(자수 단령 → 밋밋한 포).
+#   목록은 얼굴만이 아니라 "레퍼런스를 꼼꼼히 베껴라"는 전체 태도를 유지시킨다.
+PROMPTS["JOSEON_ROYAL_PORTRAIT_V3"] = PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"].replace(
+    "Use image 1 as the scene. ",
+    "Use image 1 as the scene: it stays exactly as it is behind them. ")
+# 1·2단계 프롬프트는 V3에서 바꾼 것이 없다(compose 경로만 실험했다).
+STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V3"] = STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
+STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V3"] = STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
+
 # 의상에 머리장식이 포함된 프리셋. 1단계 프롬프트에 존재 사실만 덧붙인다.
 _HEADWEAR_CLAUSE = " They are also wearing the headwear from the second photo on their head."
 
@@ -149,7 +171,7 @@ _BACKGROUNDS: dict[BackgroundId, _BackgroundSpec] = {
         "stands on the dirt road between the houses"),
 }
 
-_PROMPT_ID = "JOSEON_ROYAL_PORTRAIT_V2"
+_PROMPT_ID = "JOSEON_ROYAL_PORTRAIT_V3"
 
 
 @dataclass(frozen=True)
