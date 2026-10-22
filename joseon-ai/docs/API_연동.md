@@ -33,7 +33,8 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 
 생성 요청은 `Content-Type: application/json`이다. 인증 헤더는 없다. 나중에 인증을
 다시 쓰기로 하면 서버에 `JOSEON_API_KEYS`를 설정하고 백엔드가 `X-API-Key` 헤더를
-보내면 된다(코드 수정 불필요). HTTP 오류는 `{"detail":"사유"}`이며 422의 `detail`은 검증 오류 배열이다.
+보내면 된다(코드 수정 불필요). 키가 비어 있을 때는 OpenAPI 문서에도 `X-API-Key`·401이
+나타나지 않는다. HTTP 오류는 `{"detail":"사유"}`이며 422의 `detail`은 검증 오류 배열이다.
 
 ## 생성 요청·응답
 
