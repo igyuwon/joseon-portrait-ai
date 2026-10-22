@@ -148,12 +148,24 @@ def test_repeat_fetch_when_enabled(client):
     assert first["result"] is not None and first == second
 
 
-def test_openapi_documents_auth_and_responses(client):
+def test_openapi_hides_auth_when_keys_are_empty(client):
+    """운영(인증 없음)에서는 OpenAPI에 X-API-Key·401이 보이지 않는다(#29 선택 요청)."""
+    schema = client.get("/openapi.json").json()
+    assert "securitySchemes" not in schema.get("components", {})
+    post = schema["paths"]["/api/v1/generations"]["post"]
+    assert "security" not in post
+    assert "401" not in post["responses"]
+    assert {"200", "202", "400", "404", "413", "422", "429", "503"} <= post["responses"].keys()
+    assert {"200", "503"} <= schema["paths"]["/health"]["get"]["responses"].keys()
+
+
+def test_openapi_documents_auth_when_keys_are_set(client, monkeypatch):
+    monkeypatch.setenv("JOSEON_API_KEYS", "integration-key")
     schema = client.get("/openapi.json").json()
     auth = schema["components"]["securitySchemes"]["APIKeyHeader"]
     assert auth == {"type": "apiKey", "in": "header", "name": "X-API-Key"}
     post = schema["paths"]["/api/v1/generations"]["post"]
-    assert {"200", "202", "401", "404", "413", "422", "429"} <= post["responses"].keys()
+    assert "401" in post["responses"]
     assert post["security"] == [{"APIKeyHeader": []}]
 
 

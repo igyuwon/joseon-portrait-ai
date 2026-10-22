@@ -131,9 +131,17 @@ class CancelAccepted(BaseModel):
 
 
 class HealthResponse(BaseModel):
+    """IMG-004. status: ok(접수 가능) / loading(모델 적재 중) / error(적재 실패).
+
+    loading·error일 때는 HTTP 503으로 내보내 로드밸런서·백엔드가 준비 안 된 서버로 요청을
+    보내지 않게 한다. 2026-10-20 서비스 요청(기동 시 적재, 적재 전 준비 완료 응답 금지).
+    """
+
     status: str = "ok"
+    model_loaded: bool = True
     queued: int
     running: int
+    detail: str | None = None
 
 
 class ApiError(BaseModel):

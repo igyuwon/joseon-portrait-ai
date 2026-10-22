@@ -16,8 +16,8 @@ CUDA_VISIBLE_DEVICES=2 JOSEON_STUB_GENERATOR=0 JOSEON_MODE=compose \
 
 GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STUB_GENERATOR=1`로
 실행한다. 큐와 결과는 메모리 기반이므로 **프로세스는 1개**로 운영하며 재시작하면
-작업이 사라진다. `/health`는 프로세스와 큐 상태를 확인하며 모델 사전 로딩을 보장하지
-않는다. 최초 생성 요청에서 모델을 적재한다.
+작업이 사라진다. 모델은 **기동 시** 적재하며, 적재가 끝날 때까지 `/health`는 503 `loading`을
+돌려준다(캐시가 있으면 1~2분, 없으면 다운로드 34GB).
 
 - Swagger UI: `/docs`
 - OpenAPI: `/openapi.json`
@@ -29,11 +29,12 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 | `POST /api/v1/generations` | JSON 생성 요청 | 202 접수 또는 200 입력 거절 |
 | `GET /api/v1/generations/{job_id}` | 작업 ID | 200 상태·품질 검사·결과 |
 | `DELETE /api/v1/generations/{job_id}` | 작업 ID | 202 취소 접수 |
-| `GET /health` | 없음 | 200 `status`, `queued`, `running` |
+| `GET /health` | 없음 | 200 `ok` / 503 `loading`·`error`, `model_loaded`, `queued`, `running` |
 
 생성 요청은 `Content-Type: application/json`이다. 인증 헤더는 없다. 나중에 인증을
 다시 쓰기로 하면 서버에 `JOSEON_API_KEYS`를 설정하고 백엔드가 `X-API-Key` 헤더를
-보내면 된다(코드 수정 불필요). HTTP 오류는 `{"detail":"사유"}`이며 422의 `detail`은 검증 오류 배열이다.
+보내면 된다(코드 수정 불필요). 키가 비어 있을 때는 OpenAPI 문서에도 `X-API-Key`·401이
+나타나지 않는다. HTTP 오류는 `{"detail":"사유"}`이며 422의 `detail`은 검증 오류 배열이다.
 
 ## 생성 요청·응답
 
@@ -186,18 +187,21 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}` 또는 `CANCEL_REQUESTED`를
 ## 서버 상태 (`GET /health`)
 
 ```json
-{"status": "ok", "queued": 0, "running": 1}
+{"status": "ok", "model_loaded": true, "queued": 0, "running": 1, "detail": null}
 ```
 
 | 필드 | 값 |
 |---|---|
-| `status` | `ok` — 서버 프로세스가 동작 중이고 요청을 받을 수 있음. 현재 다른 값은 없다 |
+| `status` | `ok`(200) 모델 적재 완료, 접수 가능 / `loading`(503) 기동 직후 적재 중 / `error`(503) 적재 실패 |
+| `model_loaded` | 적재 완료 여부 |
 | `queued` | 대기 중인 작업 수 |
 | `running` | 생성 중인 작업 수 (취소 처리 중 포함) |
+| `detail` | `error`일 때 사유, 그 외 `null` |
 
+- 모델은 기동 시 적재한다(2026-10-20 서비스 요청). `loading` 동안 들어온 생성 접수는
+  503 `{"detail":"MODEL_LOADING"}`으로 거절하므로, 백엔드는 `/health`가 `ok`가 된 뒤 요청을
+  보낸다. 생성 시간 제한(300초)에 적재 시간이 들어가지 않는다.
 - 연결 실패나 타임아웃이면 서버 이상으로 판단한다.
-- `ok`는 프로세스 상태만 뜻한다. 모델은 첫 생성 요청에서 적재하므로 기동 직후 첫
-  요청은 약 2분 걸릴 수 있다.
 - 인증 없이 호출한다.
 
 ## 실행 가능한 연동 예제

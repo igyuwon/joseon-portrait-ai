@@ -6,7 +6,7 @@ import io
 import time
 
 import pytest
-from conftest import make_request
+from conftest import make_request, png_bytes
 from PIL import Image
 
 from app.schemas import JobStatus, ReasonCode
@@ -129,3 +129,70 @@ def test_status_values_match_guide():
                 "GENERATION_FAILED", "QUEUE_TIMEOUT", "GENERATION_TIMEOUT",
                 "OUTPUT_REJECTED", "CANCEL_REQUESTED", "CANCELLED"}
     assert {s.value for s in JobStatus} == expected
+
+
+# ------------------------------------------------------------ 기동 시 모델 적재와 준비 상태
+
+def test_health_reports_loading_until_model_is_ready(monkeypatch):
+    """모델 적재가 끝나기 전에는 /health가 503 loading, 접수는 503 MODEL_LOADING.
+    적재가 끝나면 200 ok로 바뀐다(2026-10-20 서비스 요청)."""
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from app import main
+    from app.services.generator import StubGenerator
+
+    gate = threading.Event()
+
+    class SlowStub(StubGenerator):
+        def warm_up(self) -> None:
+            gate.wait(timeout=10)
+
+    monkeypatch.setattr(main, "build_generator", lambda use_stub: SlowStub())
+
+    with TestClient(main.create_app()) as test_client:
+        health = test_client.get("/health")
+        assert health.status_code == 503
+        assert health.json()["status"] == "loading"
+        assert health.json()["model_loaded"] is False
+
+        response = test_client.post("/api/v1/generations", json=make_request(
+            png_bytes(Image.new("RGB", (800, 1000), (200, 200, 200)))))
+        assert response.status_code == 503
+        assert response.json()["detail"] == "MODEL_LOADING"
+
+        gate.set()
+        test_client.app.state.gpu_worker.ready.wait(timeout=5)
+        health = test_client.get("/health")
+        assert health.status_code == 200
+        assert health.json()["status"] == "ok"
+        assert health.json()["model_loaded"] is True
+
+
+def test_health_reports_error_when_model_load_fails(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+    from app.services.generator import StubGenerator
+
+    class BrokenStub(StubGenerator):
+        def warm_up(self) -> None:
+            raise RuntimeError("no weights")
+
+    monkeypatch.setattr(main, "build_generator", lambda use_stub: BrokenStub())
+
+    with TestClient(main.create_app()) as test_client:
+        import time
+        for _ in range(50):
+            if test_client.app.state.gpu_worker.load_error is not None:
+                break
+            time.sleep(0.05)
+        health = test_client.get("/health")
+        assert health.status_code == 503
+        assert health.json()["status"] == "error"
+        assert "no weights" in health.json()["detail"]
+        response = test_client.post("/api/v1/generations", json=make_request(
+            png_bytes(Image.new("RGB", (800, 1000), (200, 200, 200)))))
+        assert response.status_code == 503
+        assert response.json()["detail"] == "MODEL_LOAD_FAILED"

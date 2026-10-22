@@ -37,6 +37,21 @@ def _store(request: Request):
     return request.app.state.job_store
 
 
+def _require_ready(request: Request) -> None:
+    """모델 적재가 끝나기 전에는 생성 접수를 받지 않는다(503 MODEL_LOADING).
+
+    /health가 loading을 돌려주는 동안 백엔드는 요청을 보내지 않기로 했지만, 들어오더라도
+    큐에 넣어 대기 시간 초과(QUEUE_TIMEOUT)로 흘려보내는 것보다 즉시 거절이 낫다.
+    """
+    worker = request.app.state.gpu_worker
+    if worker.load_error is not None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="MODEL_LOAD_FAILED")
+    if not worker.ready.is_set():
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="MODEL_LOADING")
+
+
 @router.post("/api/v1/generations",
              response_model=GenerationAccepted,
              status_code=status.HTTP_202_ACCEPTED,
@@ -48,11 +63,13 @@ def _store(request: Request):
                  404: {"model": ApiError, "description": "UNKNOWN_PRESET"},
                  413: {"model": ApiError, "description": "요청 본문 크기 초과"},
                  429: {"model": ApiError, "description": "QUEUE_FULL"},
+                 503: {"model": ApiError, "description": "MODEL_LOADING (기동 직후 모델 적재 중)"},
              },
              dependencies=[Depends(require_api_key)])
 def create_generation(payload: GenerationRequest, request: Request,
                       response: Response) -> GenerationAccepted:
     # CPU 이미지 검사·디코딩은 threadpool에서 실행해 상태 조회를 막지 않는다.
+    _require_ready(request)
     settings = get_settings()
     store = _store(request)
 
@@ -141,7 +158,18 @@ def cancel_generation(job_id: str, request: Request) -> CancelAccepted:
     return CancelAccepted(job_id=job.job_id, status=job.status)
 
 
-@router.get("/health", response_model=HealthResponse)
-async def health(request: Request) -> HealthResponse:
+@router.get("/health", response_model=HealthResponse,
+            responses={503: {"model": HealthResponse,
+                             "description": "모델 적재 중(loading) 또는 적재 실패(error)"}})
+async def health(request: Request, response: Response) -> HealthResponse:
     queued, running = _store(request).counts()
-    return HealthResponse(queued=queued, running=running)
+    worker = request.app.state.gpu_worker
+    if worker.load_error is not None:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return HealthResponse(status="error", model_loaded=False, queued=queued,
+                              running=running, detail=worker.load_error)
+    if not worker.ready.is_set():
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return HealthResponse(status="loading", model_loaded=False, queued=queued,
+                              running=running)
+    return HealthResponse(status="ok", model_loaded=True, queued=queued, running=running)

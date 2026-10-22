@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import copy
 import logging
 from contextlib import asynccontextmanager
 
@@ -57,6 +58,31 @@ async def lifespan(app: FastAPI):
         worker.stop()
 
 
+def _openapi_without_auth(app: FastAPI):
+    """인증을 끄고 운영할 때(JOSEON_API_KEYS 비어 있음) OpenAPI에서 X-API-Key와 401을 뺀다.
+
+    인증 의존성은 항상 등록돼 있어 문서에는 보안 스킴·401이 남는데, 실제로는 동작하지 않아
+    연동 쪽이 "명세와 다르다"고 혼동했다(이슈 #25 1번, #29). 문서는 매 요청 설정을 다시
+    읽으므로 키를 넣고 재기동하면 다시 나타난다.
+    """
+    original = app.openapi
+
+    def openapi():
+        if get_settings().security.api_keys:
+            return original()
+        schema = copy.deepcopy(original())
+        schema.get("components", {}).pop("securitySchemes", None)
+        for path_item in schema.get("paths", {}).values():
+            for operation in path_item.values():
+                if not isinstance(operation, dict):
+                    continue
+                operation.pop("security", None)
+                operation.get("responses", {}).pop("401", None)
+        return schema
+
+    return openapi
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="조선시대의 나의 모습 — 이미지 합성 AI",
@@ -70,6 +96,7 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(RequestBodyLimitMiddleware)
     app.include_router(router)
+    app.openapi = _openapi_without_auth(app)
     return app
 
 

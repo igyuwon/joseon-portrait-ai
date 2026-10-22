@@ -32,6 +32,9 @@ class GpuWorker:
         self._settings = settings
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
+        # 모델 적재 완료 신호. 적재 실패 시 load_error에 사유를 남긴다.
+        self.ready = threading.Event()
+        self.load_error: str | None = None
         # 추론 자체를 담는 풀. 타임아웃 감시를 위해 분리한다.
         self._inference = ThreadPoolExecutor(
             max_workers=settings.queue.worker_concurrency,
@@ -40,6 +43,11 @@ class GpuWorker:
     # ------------------------------------------------------------------ 수명주기
 
     def start(self) -> None:
+        # 모델 적재는 별도 스레드에서 한다. FastAPI 기동(lifespan)을 막지 않아야 /health가
+        # 바로 "loading"을 돌려줄 수 있다.
+        warm = threading.Thread(target=self._warm_up, name="joseon-warmup", daemon=True)
+        warm.start()
+        self._threads.append(warm)
         maintenance = threading.Thread(target=self._maintain, name="joseon-maintenance",
                                        daemon=True)
         maintenance.start()
@@ -59,6 +67,18 @@ class GpuWorker:
 
     # ------------------------------------------------------------------ 루프
 
+    def _warm_up(self) -> None:
+        try:
+            self._generator.warm_up()
+        except Exception as exc:                    # pragma: no cover - 모델·네트워크 환경 의존
+            # 적재 실패는 서버를 죽이지 않고 /health에 "error"로 드러낸다. 이미지 내용과
+            # 무관한 사유만 남긴다(§8-3).
+            self.load_error = f"{type(exc).__name__}: {exc}"
+            logger.exception("모델 적재 실패")
+            return
+        self.ready.set()
+        logger.info("모델 적재 완료. 요청 접수 가능.")
+
     def _maintain(self) -> None:
         # 추론이 오래 걸리는 동안에도 대기 시간 초과와 결과 폐기를 처리한다.
         while not self._stop.is_set():
@@ -67,6 +87,11 @@ class GpuWorker:
             self._stop.wait(0.5)
 
     def _loop(self) -> None:
+        # 적재가 끝날 때까지 작업을 꺼내지 않는다. 그 사이 들어온 작업은 큐에서 기다리며
+        # 대기 시간 초과 규칙을 그대로 따른다(접수 자체는 라우트가 503으로 막는다).
+        while not self._stop.is_set() and not self.ready.wait(0.5):
+            if self.load_error is not None:
+                return
         while not self._stop.is_set():
             self._store.expire_queued(self._settings.queue.queue_timeout_sec)
             job = self._store.acquire(timeout=0.5)
