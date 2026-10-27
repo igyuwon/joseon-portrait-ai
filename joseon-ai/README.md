@@ -206,6 +206,10 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
 | `JOSEON_DISCARD_AFTER_FETCH` | `1` | 일회성 조회 |
 | `JOSEON_MAX_REQUEST_BYTES` | `12582912` (12 MiB) | Base64 포함 본문 상한 |
 | `JOSEON_MODEL_ID` | `Qwen/Qwen-Image-Edit-2509` | 결과 메타데이터의 모델 ID |
+| `JOSEON_QUANT` | `Q6_K` | 트랜스포머 가중치. GGUF 등급(`Q6_K` 등)은 `unsloth/Qwen-Image-Edit-2509-GGUF` 양자화본, `bf16`은 양자화 없는 원본(40.9GB, 48GB GPU 전용) |
+| `JOSEON_GGUF_REPO` / `JOSEON_GGUF_FILE` | `unsloth/Qwen-Image-Edit-2509-GGUF` / `qwen-image-edit-2509-{quant}.gguf` | GGUF 양자화본 출처. 같은 구조의 다른 모델(FireRed-Image-Edit-1.1 등)을 양자화본으로 돌릴 때 바꾼다 |
+| `JOSEON_LIGHTNING_REPO` / `JOSEON_LIGHTNING_FILE` | `lightx2v/Qwen-Image-Lightning` / `Qwen-Image-Edit-2509/…-{steps}steps-V1.0-bf16.safetensors` | Lightning LoRA 출처. 모델을 2511 등으로 바꾸면 그 모델용 LoRA로 함께 바꾼다 |
+| `JOSEON_TRANSFORMER_FILE` | 없음 | `JOSEON_QUANT=bf16`일 때 ComfyUI 형식 단일 safetensors 경로. 지정하면 HF에서 다시 받지 않음 |
 | `JOSEON_MODE` | `compose` | 장면 생성. `composite`는 의상 생성 후 배경 코드 합성 |
 | `JOSEON_STAGE0` | `1` | 입력 사진의 모자·선글라스·이어폰을 편집 모델로 먼저 지움(Stage 0, 약 +33초) |
 | `JOSEON_STEPS` | `4` | 추론 스텝 |

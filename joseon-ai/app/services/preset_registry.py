@@ -22,6 +22,13 @@ from ..config import get_settings
 class CostumeId(str, Enum):
     NAVY_ROBE_GAT = "NAVY_ROBE_GAT"      # 남색 포 + 갓
     RED_ROBE_GACHE = "RED_ROBE_GACHE"    # 붉은 포 + 가체·떨잠
+    # 의례 프리셋(2026-10-20). outputs/ceremony_assets/README.md 참고.
+    DOL_MALE = "DOL_MALE"                # 돌잔치 아기(남): 색동저고리·전복 + 복건
+    DOL_FEMALE = "DOL_FEMALE"            # 돌잔치 아기(여): 색동저고리·당의 + 조바위
+    CHORYE_MALE = "CHORYE_MALE"          # 신랑: 청색 단령·쌍학 흉배 + 사모
+    CHORYE_FEMALE = "CHORYE_FEMALE"      # 신부: 홍색 활옷·한삼 + 화관
+    HWANGAP_MALE = "HWANGAP_MALE"        # 환갑 남성: 자주색 도포 + 갓
+    HWANGAP_FEMALE = "HWANGAP_FEMALE"    # 환갑 여성: 녹색 원삼·색동 + 족두리
 
 
 class BackgroundId(str, Enum):
@@ -29,6 +36,9 @@ class BackgroundId(str, Enum):
     PALACE_GATE = "PALACE_GATE"              # 궁궐 정문
     THRONE_HALL = "THRONE_HALL"              # 정전 내부 어좌
     HANOK_ALLEY = "HANOK_ALLEY"              # 기와집 골목
+    DOL = "DOL"                              # 돌잔치: 돌상·돌잡이·화조도 병풍
+    CHORYE = "CHORYE"                        # 초례청: 초례상·기러기·차양
+    HWANGAP = "HWANGAP"                      # 환갑잔치: 고임상·십장생 병풍
 
 
 # 가이드 §5의 고정 합성 프롬프트(PoC용). 프롬프트도 ID로 관리해서 어떤 버전으로
@@ -71,6 +81,55 @@ PROMPTS: dict[str, str] = {
     ),
 }
 
+
+# 의례 프리셋(초례·환갑) 전용. 2026-10-23 돌잔치(JOSEON_DOL_CHILD_V2) 구조로 다시 썼다.
+#
+# 이전 문안은 ROYAL_PORTRAIT_V2의 긴 얼굴 복사 문장(볼·턱·얼굴 폭/길이·"same age"까지)을 그대로 썼는데,
+# 그 문장이 입력 사진의 악세서리(모자·선글라스)와 나이까지 함께 붙잡았다. 돌잔치처럼 눈·눈썹·코·입·피부만
+# 적자 won 사진의 선글라스가 6/6 사라지고 환갑은 4/4 60대로 읽혔으며 닮음은 유지됐다
+# (outputs/ceremony_v2, scripts/ceremony_v2_probe.py). 그 위에 덧붙였던 scope·headwear 문구들은 전부
+# 효과가 없었다 — 문구를 더하는 게 아니라 덜어내는 쪽이 통했다(docs §2와 같은 결론).
+#
+# 프롬프트 ID는 그대로 둔다(결과 메타데이터·테스트 호환). 본문 버전은 이 주석으로 추적한다.
+_FACE_SHORT = ("the same eye shape and the same distance between the eyes, the same eyelids and eye "
+               "corners, the same eyebrow shape, the same nose tip, the same lips and mouth, the same skin")
+
+PROMPTS["JOSEON_CEREMONY_V1"] = (
+    "Use image 1 as the scene. The person from image 2 {placement}, wearing the garments and "
+    "headwear from image 3. This is a photograph of the person in image 2 and of nobody else. "
+    f"Their face carries their features from image 2: {_FACE_SHORT}. "
+    "Anyone who knows them recognises them instantly."
+)
+
+# 환갑: "appears as themselves at sixty" 구문(돌잔치의 "appears as a one-year-old baby"와 같은 꼴).
+# 이전의 "same age" 치환 + 노화 묘사 강화(1차·2차)는 40대 후반 인상에서 멈췄다. 얼굴 문장을 줄이고
+# 나이를 "appears as"로 앞에 두자 60대로 읽혔다.
+PROMPTS["JOSEON_HWANGAP_V1"] = (
+    "Use image 1 as the scene. The person from image 2 appears as themselves at sixty years old "
+    "{placement}, wearing the garments and headwear from image 3. This is a photograph of the "
+    "person in image 2 at sixty and of nobody else. The elder's face carries their features from "
+    f"image 2: {_FACE_SHORT.replace('the same skin', 'the same skin tone')}, with the grey hair, "
+    "deep wrinkles and softened jawline of sixty years. Anyone who knows them sees them in this "
+    "elder instantly."
+)
+assert PROMPTS["JOSEON_HWANGAP_V1"].count("sixty") == 3
+
+# 돌잔치 프리셋 전용. 관람객을 "돌을 맞은 아기"로 그린다(2026-10-20 요청). 얼굴 복사
+# 목록은 그대로 두되(이목구비가 본인 것이어야 하므로) 나이·얼굴 길이·볼 살 문구는 아기
+# 비례와 충돌해서 뺐다. "same age"가 들어 있으면 아기로 바뀌지 않는다.
+#
+# V2: "아기로 나타난다(appears as)" 뒤에 자세·위치를 {placement}(배경 쪽)로 둔다. V1("상 뒤
+# 마루에 앉아 … 자기 돌잔치에 온 아기의 모습으로")은 아기를 상 앞 바닥에 앉히고 "잔치" 때문에
+# 가랜드·풍선을 지어냈다. 변형 4종 비교(outputs/dol_prompt) 후 사용자가 "돌상에 앉은" 문구를 골랐다.
+PROMPTS["JOSEON_DOL_CHILD_V2"] = (
+    "Use image 1 as the scene. The person from image 2 appears as a one-year-old baby "
+    "{placement}, wearing the garments and headwear from image 3. "
+    "This is a photograph of the person in image 2 as a baby and of nobody else. "
+    "The baby's face carries their features from image 2: the same eye shape and the "
+    "same distance between the eyes, the same eyelids and eye corners, the same eyebrow "
+    "shape, the same nose tip, the same lips and mouth, the same skin. Anyone who knows "
+    "them sees them in this baby instantly."
+)
 
 # 1단계(의상 입히기) 전용 프롬프트. JOSEON_MODE=composite·twopass에서만 쓴다.
 #
@@ -126,6 +185,14 @@ PROMPTS["JOSEON_ROYAL_PORTRAIT_V3"] = PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"].replac
 STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V3"] = STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
 STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V3"] = STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
 
+# 돌잔치 프롬프트는 compose 경로만 다르다. 1·2단계는 기본과 같게 둔다.
+STAGE1_PROMPTS["JOSEON_DOL_CHILD_V2"] = STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
+STAGE2_PROMPTS["JOSEON_DOL_CHILD_V2"] = STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
+STAGE1_PROMPTS["JOSEON_CEREMONY_V1"] = STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
+STAGE2_PROMPTS["JOSEON_CEREMONY_V1"] = STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
+STAGE1_PROMPTS["JOSEON_HWANGAP_V1"] = STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
+STAGE2_PROMPTS["JOSEON_HWANGAP_V1"] = STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
+
 # 의상에 머리장식이 포함된 프리셋. 1단계 프롬프트에 존재 사실만 덧붙인다.
 _HEADWEAR_CLAUSE = " They are also wearing the headwear from the second photo on their head."
 
@@ -140,6 +207,15 @@ class _CostumeSpec:
 _COSTUMES: dict[CostumeId, _CostumeSpec] = {
     CostumeId.NAVY_ROBE_GAT: _CostumeSpec("costume_male.png"),
     CostumeId.RED_ROBE_GACHE: _CostumeSpec("costume_female.png"),
+    # 의례 의상 6종은 모델로 생성한 시안(Apache 2.0 모델, 라이선스 문제 없음). 전부
+    # 머리쓰개를 포함한다 — 합성 프롬프트의 "headwear from image 3"가 입력 사진의
+    # 머리·모자를 덮을 것이 있어야 하기 때문(outputs/accessories 실험).
+    CostumeId.DOL_MALE: _CostumeSpec("costume_dol_male.png"),
+    CostumeId.DOL_FEMALE: _CostumeSpec("costume_dol_female.png"),
+    CostumeId.CHORYE_MALE: _CostumeSpec("costume_chorye_male.png"),
+    CostumeId.CHORYE_FEMALE: _CostumeSpec("costume_chorye_female.png"),
+    CostumeId.HWANGAP_MALE: _CostumeSpec("costume_hwangap_male.png"),
+    CostumeId.HWANGAP_FEMALE: _CostumeSpec("costume_hwangap_female.png"),
 }
 
 
@@ -169,6 +245,40 @@ _BACKGROUNDS: dict[BackgroundId, _BackgroundSpec] = {
     BackgroundId.HANOK_ALLEY: _BackgroundSpec(
         "background_hanok_alley.png",
         "stands on the dirt road between the houses"),
+    # 의례 배경 3종(모델 생성, 1072×1440).
+    #
+    # 배치 문구에 상(table)을 넣으면 안 된다. "상 뒤에 선다"로 썼더니 모델이 상을 다 담으려고
+    # 카메라를 물려 24장 중 22장이 전신 원경이 됐다(얼굴 폭 125px, 궁궐 프리셋의 1/3).
+    # "병풍 앞에 선다"로 상 언급을 빼자 허리 위 구도로 돌아왔다(163~569px, 6/6).
+    # "상이 허리 높이에 오게"는 시드에 따라 입력 인물이 한 명 더 그려지는 등 불안정했다
+    # (outputs/ceremony_placement/README.md).
+    #
+    # 돌잔치는 예외로 상을 둔다: 아기가 돌상 뒤에 앉는 것이 전통 구도이고, 아기 프롬프트
+    # (JOSEON_DOL_CHILD_V1)와 함께 쓰면 상이 프레임 아래쪽에 들어오면서도 얼굴이 285~366px로
+    # 충분히 크게 나왔다.
+    #
+    # 2026-10-20 사용자 제공 자산 기준 바닥: 돌잔치 = 마루(나무), 초례·환갑 = 돗자리(woven mat).
+    # 바닥을 적어 두면 모델이 발밑에 돌길 같은 것을 지어내지 않는다.
+    BackgroundId.DOL: _BackgroundSpec(
+        "background_dol.png",
+        "seated at the first-birthday table in image 1, facing the camera, the table top in "
+        "front of them at chest height"),
+    # 초례: 변형 4종 비교(outputs/chorye_prompt) 후 사용자가 "초례상에 서서" 문구를 골랐다.
+    # 바닥·병풍만 적던 문구는 인물이 상 앞에 서서 상을 가렸고, 상을 적자 상 뒤에 서서
+    # 기러기·초가 앞에 놓인다.
+    # 2026-10-23: 돌잔치처럼 상판 높이를 적는다(서 있을 때 허리 높이). 인물이 상에 붙어 허리 위 구도가 된다.
+    BackgroundId.CHORYE: _BackgroundSpec(
+        "background_chorye.png",
+        "standing at the wedding table in image 1, facing the camera, the table top in front of "
+        "them at waist height"),
+    # 환갑: 상 뒤에 자연스럽게 앉는다(2026-10-23 사용자 요청). 처음엔 초례처럼 "상 앞에 선다"로 했으나
+    # 3차 자산의 고임상이 가슴 높이까지 올라와 서 있어도 앉은 것처럼 보였다. 전통 환갑상 구도(주인공이
+    # 상 뒤에 앉음)와도 맞으므로 앉은 자세로 확정. 바닥은 돗자리.
+    # 2026-10-23: 상판 높이를 가슴으로(돌잔치와 동일). 얼굴이 더 크게 나온다(selfie 환갑 남 108→138px).
+    BackgroundId.HWANGAP: _BackgroundSpec(
+        "background_hwangap.png",
+        "seated on the woven mat behind the banquet table in image 1, facing the camera, the "
+        "table top in front of them at chest height"),
 }
 
 _PROMPT_ID = "JOSEON_ROYAL_PORTRAIT_V3"
@@ -210,7 +320,7 @@ class UnknownPresetError(LookupError):
 
 # 승인된 preset_id. API 명세서 v0.1의 예시 ID가 _001(궁궐 앞마당)이고, 같은 규칙으로
 # 배경마다 번호를 붙인다.
-_PRESET_SPECS: dict[str, tuple[CostumeId, BackgroundId]] = {
+_PRESET_SPECS: dict[str, tuple] = {   # (costume, background[, prompt_id])
     "JOSEON_MALE_001": (CostumeId.NAVY_ROBE_GAT, BackgroundId.PALACE_COURTYARD),
     "JOSEON_MALE_002": (CostumeId.NAVY_ROBE_GAT, BackgroundId.PALACE_GATE),
     "JOSEON_MALE_003": (CostumeId.NAVY_ROBE_GAT, BackgroundId.THRONE_HALL),
@@ -219,6 +329,13 @@ _PRESET_SPECS: dict[str, tuple[CostumeId, BackgroundId]] = {
     "JOSEON_FEMALE_002": (CostumeId.RED_ROBE_GACHE, BackgroundId.PALACE_GATE),
     "JOSEON_FEMALE_003": (CostumeId.RED_ROBE_GACHE, BackgroundId.THRONE_HALL),
     "JOSEON_FEMALE_004": (CostumeId.RED_ROBE_GACHE, BackgroundId.HANOK_ALLEY),
+    # 의례 프리셋: 의례마다 배경 1장, 의상은 남/여. MALE/FEMALE은 의상 계열 이름이다.
+    "DOL_MALE": (CostumeId.DOL_MALE, BackgroundId.DOL, "JOSEON_DOL_CHILD_V2"),
+    "DOL_FEMALE": (CostumeId.DOL_FEMALE, BackgroundId.DOL, "JOSEON_DOL_CHILD_V2"),
+    "CHORYE_MALE": (CostumeId.CHORYE_MALE, BackgroundId.CHORYE, "JOSEON_CEREMONY_V1"),
+    "CHORYE_FEMALE": (CostumeId.CHORYE_FEMALE, BackgroundId.CHORYE, "JOSEON_CEREMONY_V1"),
+    "HWANGAP_MALE": (CostumeId.HWANGAP_MALE, BackgroundId.HWANGAP, "JOSEON_HWANGAP_V1"),
+    "HWANGAP_FEMALE": (CostumeId.HWANGAP_FEMALE, BackgroundId.HWANGAP, "JOSEON_HWANGAP_V1"),
 }
 
 
@@ -228,13 +345,13 @@ def _registry() -> dict[str, Preset]:
     return {
         preset_id: Preset(
             preset_id=preset_id,
-            costume_id=costume_id,
-            background_id=background_id,
-            costume_path=assets / _COSTUMES[costume_id].image,
-            background_path=assets / _BACKGROUNDS[background_id].image,
-            prompt_id=_PROMPT_ID,
+            costume_id=spec[0],
+            background_id=spec[1],
+            costume_path=assets / _COSTUMES[spec[0]].image,
+            background_path=assets / _BACKGROUNDS[spec[1]].image,
+            prompt_id=spec[2] if len(spec) > 2 else _PROMPT_ID,
         )
-        for preset_id, (costume_id, background_id) in _PRESET_SPECS.items()
+        for preset_id, spec in _PRESET_SPECS.items()
     }
 
 

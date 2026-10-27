@@ -32,14 +32,23 @@ if str(SYNTHETIC_DIR) not in sys.path:
 # Lightning LoRA(Apache 2.0)로 40스텝 → 4스텝. CFG까지 끄면 688초 → 59초다.
 # 품질 손실은 얼굴 정체성 쪽에 몰리는데, 그 부분은 프롬프트로 보완한다.
 MODEL_ID = os.environ.get("JOSEON_MODEL_ID", "Qwen/Qwen-Image-Edit-2509")
-GGUF_REPO = "unsloth/Qwen-Image-Edit-2509-GGUF"
-GGUF_FILE_TEMPLATE = "qwen-image-edit-2509-{quant}.gguf"
+# GGUF 양자화본 출처. 다른 모델(예: FireRed-Image-Edit-1.1, 같은 구조)을 양자화본으로 돌릴 때는
+# JOSEON_GGUF_REPO / JOSEON_GGUF_FILE 로 바꾼다. {quant} 자리에 JOSEON_QUANT 값이 들어간다.
+GGUF_REPO = os.environ.get("JOSEON_GGUF_REPO", "unsloth/Qwen-Image-Edit-2509-GGUF")
+GGUF_FILE_TEMPLATE = os.environ.get("JOSEON_GGUF_FILE", "qwen-image-edit-2509-{quant}.gguf")
 # 트랜스포머 bf16은 약 40GB라 24GB GPU에 들어가지 않는다. Q6_K(16.8GB)가 24GB에서
 # 텍스트 인코더 오프로드와 함께 돌릴 수 있는 가장 높은 품질이다.
+# JOSEON_QUANT=bf16 이면 양자화 없는 원본 트랜스포머(Qwen/Qwen-Image-Edit-2509
+# transformer/, 40.9GB)를 쓴다. 48GB GPU(L40S) 전용이다. JOSEON_TRANSFORMER_FILE 에
+# ComfyUI 형식 단일 safetensors 경로를 주면 다시 내려받지 않고 그 파일을 읽는다.
 DEFAULT_QUANT = "Q6_K"
-LIGHTNING_REPO = "lightx2v/Qwen-Image-Lightning"
-LIGHTNING_FILE = ("Qwen-Image-Edit-2509/"
-                  "Qwen-Image-Edit-2509-Lightning-{steps}steps-V1.0-bf16.safetensors")
+UNQUANTIZED = {"bf16", "none", "full"}
+# Lightning LoRA 출처. 모델을 바꾸면(예: 2511) 그 모델용 LoRA로 함께 바꿔야 한다.
+# JOSEON_LIGHTNING_REPO / JOSEON_LIGHTNING_FILE 로 덮어쓴다. {steps} 자리에 스텝 수가 들어간다.
+LIGHTNING_REPO = os.environ.get("JOSEON_LIGHTNING_REPO", "lightx2v/Qwen-Image-Lightning")
+LIGHTNING_FILE = os.environ.get(
+    "JOSEON_LIGHTNING_FILE",
+    "Qwen-Image-Edit-2509/Qwen-Image-Edit-2509-Lightning-{steps}steps-V1.0-bf16.safetensors")
 
 # 1단계 생성 해상도. 상위 폴더 실험에서 고정한 값이다. 명시하지 않으면 파이프라인이
 # 입력 얼굴 사진 해상도를 따라가 저해상도로 생성된다.
@@ -47,27 +56,45 @@ STAGE1_WIDTH = 896
 STAGE1_HEIGHT = 1152
 
 
-def _load_qwen(quant: str):
-    """트랜스포머만 GGUF로, 나머지 컴포넌트는 원본 저장소에서 받아 조립한다.
-
-    상위 폴더 synthesize_qwen.load_pipeline과 같은 구성이다. 그 파일은 실험
-    스크립트라 저장소에 포함되지 않으므로 여기에 옮겨 둔다.
-    """
+def _load_transformer(quant: str):
+    """트랜스포머 가중치만 고른다. GGUF 등급이면 양자화본, bf16이면 원본."""
     import torch
-    from diffusers import (GGUFQuantizationConfig, QwenImageEditPlusPipeline,
-                           QwenImageTransformer2DModel)
+    from diffusers import GGUFQuantizationConfig, QwenImageTransformer2DModel
     from huggingface_hub import hf_hub_download
+
+    if quant.strip().lower() in UNQUANTIZED:
+        local_file = os.environ.get("JOSEON_TRANSFORMER_FILE", "").strip()
+        if local_file:
+            # ComfyUI 배포본(qwen_image_edit_2509_bf16.safetensors)과 같은 단일 파일.
+            # GGUF와 같은 변환 경로를 타므로 키 이름이 그대로 맞는다.
+            return QwenImageTransformer2DModel.from_single_file(
+                local_file, torch_dtype=torch.bfloat16,
+                config=MODEL_ID, subfolder="transformer")
+        return QwenImageTransformer2DModel.from_pretrained(
+            MODEL_ID, subfolder="transformer", torch_dtype=torch.bfloat16)
 
     gguf_path = hf_hub_download(repo_id=GGUF_REPO,
                                 filename=GGUF_FILE_TEMPLATE.format(quant=quant))
     # 저장은 양자화된 상태로 두고 계산할 때만 bf16으로 푼다.
-    transformer = QwenImageTransformer2DModel.from_single_file(
+    return QwenImageTransformer2DModel.from_single_file(
         gguf_path,
         quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16),
         torch_dtype=torch.bfloat16,
         config=MODEL_ID,
         subfolder="transformer",
     )
+
+
+def _load_qwen(quant: str):
+    """트랜스포머만 따로 고르고, 나머지 컴포넌트는 원본 저장소에서 받아 조립한다.
+
+    상위 폴더 synthesize_qwen.load_pipeline과 같은 구성이다. 그 파일은 실험
+    스크립트라 저장소에 포함되지 않으므로 여기에 옮겨 둔다.
+    """
+    import torch
+    from diffusers import QwenImageEditPlusPipeline
+
+    transformer = _load_transformer(quant)
     pipeline = QwenImageEditPlusPipeline.from_pretrained(
         MODEL_ID, transformer=transformer, torch_dtype=torch.bfloat16)
     # 24GB GPU 1장에 올리기 위한 모듈 단위 오프로드.

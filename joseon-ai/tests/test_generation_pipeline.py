@@ -21,12 +21,18 @@ from app.workers.gpu_worker import GpuWorker
 # ------------------------------------------------------------------ 프리셋
 
 def test_registered_presets():
-    """명세서 v0.1의 예시 ID를 포함해 의상 × 배경 조합이 모두 등록된다."""
+    """명세서 v0.1의 예시 ID와 의례 프리셋 6종이 등록되고, 조합이 겹치지 않는다."""
     presets = list_presets()
     assert {"JOSEON_MALE_001", "JOSEON_FEMALE_001"} <= set(presets)
-    assert len(presets) == len(CostumeId) * len(BackgroundId)
+    assert {"DOL_MALE", "DOL_FEMALE", "CHORYE_MALE", "CHORYE_FEMALE",
+            "HWANGAP_MALE", "HWANGAP_FEMALE"} <= set(presets)
     combos = {(get_preset(p).costume_id, get_preset(p).background_id) for p in presets}
     assert len(combos) == len(presets)
+    # 의례 프리셋은 의례마다 배경 1장을 남/여 의상이 공유한다.
+    for name in ("DOL", "CHORYE", "HWANGAP"):
+        male, female = get_preset(f"{name}_MALE"), get_preset(f"{name}_FEMALE")
+        assert male.background_id is female.background_id is BackgroundId[name]
+        assert male.costume_path != female.costume_path
 
 
 def test_spec_example_presets_use_palace_courtyard():
@@ -58,8 +64,9 @@ def test_costume_selects_costume_image_only():
 
 def test_background_selects_image_and_placement():
     presets = [get_preset(f"JOSEON_FEMALE_00{i}") for i in range(1, 5)]
-    assert len({p.background_path for p in presets}) == len(BackgroundId)
-    assert len({p.prompt for p in presets}) == len(BackgroundId)
+    # JOSEON_* 4종은 궁궐 배경 4종을 하나씩 쓴다(의례 배경 3종은 별도 프리셋).
+    assert len({p.background_path for p in presets}) == 4
+    assert len({p.prompt for p in presets}) == 4
     assert all(p.costume_path == presets[0].costume_path for p in presets)
     # 돌길이 없는 배경에 돌길을 지시하지 않는다.
     alley = get_preset("JOSEON_MALE_004")

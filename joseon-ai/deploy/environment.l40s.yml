@@ -76,7 +76,8 @@ variables:
   JOSEON_STEPS: "4"
   JOSEON_SEED: "2024"
   JOSEON_OUTPUT_HEIGHT: "1440"
-  JOSEON_QUANT: Q6_K                   # 현재 코드의 GGUF 등급. fp8 전환 전까지 유지
+  JOSEON_QUANT: Q6_K                   # GGUF 등급. bf16 이면 양자화 없는 원본 트랜스포머(48GB GPU 전용)
+  # JOSEON_TRANSFORMER_FILE: /var/tmp/test-01_envs/models/qwen_image_edit_2509_bf16.safetensors
   JOSEON_WORKER_CONCURRENCY: "1"       # GPU 1장 = 1. 48GB여도 모델 1벌이라 1 유지
   JOSEON_API_KEYS: ""                  # 운영 투입 전 반드시 키 지정(비우면 인증 해제)
   # composite.py가 있는 상위 폴더. 저장소 구조(synthetic/joseon-ai)를 그대로 옮기면
