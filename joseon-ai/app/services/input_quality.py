@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import io
+import threading
 from dataclasses import dataclass
 
 import cv2
@@ -23,19 +24,21 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from ..config import InputQualityConfig
 from ..schemas import QualityReport, ReasonCode
 
-_face_cascade: cv2.CascadeClassifier | None = None
-_eye_cascade: cv2.CascadeClassifier | None = None
-_eye_cascade_passes: list[list[cv2.CascadeClassifier]] | None = None
+# cascade는 스레드마다 한 벌씩 둔다. OpenCV CascadeClassifier는 스레드 안전하지
+# 않아서, API threadpool의 입력 검사와 worker 스레드의 출력 검사가 같은 객체로
+# detectMultiScale을 동시에 부르면 getScaleData 단언 오류로 죽는다(2026-10-29).
+# 분류기 하나는 1MB 안팎이라 스레드 수만큼 복제해도 부담이 없고, 잠금과 달리
+# 입력 검사가 앞 작업의 출력 검사를 기다리지 않는다.
+_local = threading.local()
 
 
 def _cascades() -> tuple[cv2.CascadeClassifier, cv2.CascadeClassifier]:
-    global _face_cascade, _eye_cascade
-    if _face_cascade is None:
+    if getattr(_local, "face_cascade", None) is None:
         base = cv2.data.haarcascades
-        _face_cascade = cv2.CascadeClassifier(
+        _local.face_cascade = cv2.CascadeClassifier(
             base + "haarcascade_frontalface_default.xml")
-        _eye_cascade = cv2.CascadeClassifier(base + "haarcascade_eye.xml")
-    return _face_cascade, _eye_cascade
+        _local.eye_cascade = cv2.CascadeClassifier(base + "haarcascade_eye.xml")
+    return _local.face_cascade, _local.eye_cascade
 
 
 def _eye_cascades() -> list[list[cv2.CascadeClassifier]]:
@@ -45,17 +48,16 @@ def _eye_cascades() -> list[list[cv2.CascadeClassifier]]:
     2. 안경용 눈 분류기 — 안경 쓴 얼굴, 웃어서 가늘어진 눈
     3. 왼눈·오른눈 분류기 한 쌍 — 챙 그늘 등으로 한쪽 눈의 대비가 낮을 때
     """
-    global _eye_cascade_passes
     _, eye_cascade = _cascades()
-    if _eye_cascade_passes is None:
+    if getattr(_local, "eye_cascade_passes", None) is None:
         base = cv2.data.haarcascades
-        _eye_cascade_passes = [
+        _local.eye_cascade_passes = [
             [eye_cascade],
             [cv2.CascadeClassifier(base + "haarcascade_eye_tree_eyeglasses.xml")],
             [cv2.CascadeClassifier(base + "haarcascade_lefteye_2splits.xml"),
              cv2.CascadeClassifier(base + "haarcascade_righteye_2splits.xml")],
         ]
-    return _eye_cascade_passes
+    return _local.eye_cascade_passes
 
 
 @dataclass
