@@ -19,8 +19,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8077")
     parser.add_argument("--face", required=True, type=Path)
-    parser.add_argument("--preset", default="JOSEON_MALE_001",
-                        help="JOSEON_MALE_001~004 / JOSEON_FEMALE_001~004")
+    parser.add_argument("--background", default="PALACE_COURTYARD",
+                        help="background_id (명세 v0.4 표 1-8)")
+    parser.add_argument("--costume", default="NAVY_ROBE_GAT",
+                        help="costume_id (명세 v0.4 표 1-9)")
+    parser.add_argument("--style", default="PHOTOREAL_V1",
+                        help="style_id (명세 v0.4 표 1-10)")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--poll-sec", type=float, default=2.0)
     parser.add_argument("--timeout-sec", type=float, default=600.0)
@@ -38,7 +42,9 @@ def main() -> int:
     key = os.environ.get("JOSEON_API_KEY")
     headers = {"X-API-Key": key} if key else {}
     payload = {
-        "preset_id": args.preset,
+        "background_id": args.background,
+        "costume_id": args.costume,
+        "style_id": args.style,
         "face_image": {"mime_type": mime,
                        "data_base64": base64.b64encode(args.face.read_bytes()).decode("ascii")},
     }

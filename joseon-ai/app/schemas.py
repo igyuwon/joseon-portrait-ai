@@ -50,7 +50,8 @@ class ReasonCode(str, Enum):
     OUTPUT_QUALITY_LOW = "OUTPUT_QUALITY_LOW"
     UNSAFE_OUTPUT = "UNSAFE_OUTPUT"
     # 운영
-    UNKNOWN_PRESET = "UNKNOWN_PRESET"
+    UNKNOWN_BACKGROUND = "UNKNOWN_BACKGROUND"
+    UNKNOWN_COSTUME = "UNKNOWN_COSTUME"
     UNKNOWN_STYLE = "UNKNOWN_STYLE"
     QUEUE_FULL = "QUEUE_FULL"
     QUEUE_TIMEOUT = "QUEUE_TIMEOUT"
@@ -84,17 +85,19 @@ class ImagePayload(BaseModel):
 
 
 class GenerationRequest(BaseModel):
-    """가이드 §4.1 POST 요청. API 명세서 v0.1(IMG-001)과 같다.
+    """가이드 §4.1 POST 요청. API 명세서 v0.4(IMG-001)와 같다.
 
-    관람객 자유 프롬프트 필드는 두지 않는다. 의상·배경·프롬프트는 전부 서버 내부의
-    승인된 preset_id로만 선택된다(§2.1 '중요', §11 완료 정의 첫 항목).
+    사용자 사진 1장과 배경·의상·화풍 ID 세 개를 받는다. 관람객 자유 프롬프트 필드는
+    두지 않는다. 의상·배경 이미지와 프롬프트는 전부 서버 내부의 승인된 ID로만
+    선택된다(§2.1 '중요', §11 완료 정의 첫 항목). 유효값은 preset_registry의
+    BackgroundId·CostumeId·STYLES뿐이며, 목록 밖의 값은 404로 거절한다(routes).
+    v0.3까지의 preset_id는 받지 않는다(extra="forbid" → 422).
     """
 
-    preset_id: str = Field(min_length=1, max_length=64)
     face_image: ImagePayload
-    # 화풍. 생략하면 사진(PHOTOREAL_V1). 값은 preset_registry.STYLES의 승인 목록뿐이며
-    # 기본값은 preset_registry.DEFAULT_STYLE_ID와 같아야 한다(테스트로 묶어 둔다).
-    style_id: str = Field(default="PHOTOREAL_V1", min_length=1, max_length=64)
+    background_id: str = Field(min_length=1, max_length=64)
+    costume_id: str = Field(min_length=1, max_length=64)
+    style_id: str = Field(min_length=1, max_length=64)
 
     model_config = {"extra": "forbid"}   # 자유 프롬프트 등 임의 필드 주입 차단
 

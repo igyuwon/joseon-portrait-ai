@@ -1,19 +1,19 @@
-"""승인된 프리셋 조회.
+"""승인된 배경·의상·화풍 조회.
 
-가이드 §2.1의 권장안대로 클라이언트는 `preset_id`만 보내고, 의상·배경 이미지와
-프롬프트는 전부 서버 안에서 결정한다. 클라이언트가 이미지나 프롬프트를 치환할 수
-없어야 §11의 "승인된 ID 외 프리셋/자유 프롬프트 거부"를 만족한다.
+가이드 §2.1의 권장안대로 클라이언트는 ID만 보내고, 의상·배경 이미지와 프롬프트는
+전부 서버 안에서 결정한다. 클라이언트가 이미지나 프롬프트를 치환할 수 없어야 §11의
+"승인된 ID 외 프리셋/자유 프롬프트 거부"를 만족한다.
 
-preset_id 하나가 의상 × 배경 조합 하나다(가이드 §2.4 "여러 배경 조합이 필요하면
-승인된 조합 ID를 추가"). ID의 MALE/FEMALE은 의상 계열 이름일 뿐 관람객 성별
-제한이 아니다. 누구나 어느 프리셋이든 고를 수 있으므로 프롬프트도 성별 표현 없이
+API 명세서 v0.4부터 요청은 background_id·costume_id·style_id 세 값을 따로 고른다
+(그 전까지는 의상×배경 조합 하나를 preset_id로 받았다. 구 ID는 LEGACY_PRESETS에
+스크립트용 별칭으로만 남겼다). 의상 ID의 MALE/FEMALE은 의상 계열 이름일 뿐 관람객
+성별 제한이 아니다. 누구나 어느 값이든 고를 수 있으므로 프롬프트도 성별 표현 없이
 "the person"으로 쓴다.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import Enum
-from functools import lru_cache
 from pathlib import Path
 
 from ..config import get_settings
@@ -357,7 +357,8 @@ def _apply_style(text: str, style_id: str) -> str:
 
 @dataclass(frozen=True)
 class Preset:
-    preset_id: str
+    """한 번의 생성에 쓰는 배경·의상·화풍 조합. 요청의 세 ID를 서버 자산·프롬프트로 푼 것."""
+
     costume_id: CostumeId
     background_id: BackgroundId
     costume_path: Path
@@ -388,63 +389,103 @@ class Preset:
         return base + _HEADWEAR_CLAUSE if _COSTUMES[self.costume_id].has_headwear else base
 
 
-class UnknownPresetError(LookupError):
-    """승인 목록에 없는 preset_id."""
+class UnknownBackgroundError(LookupError):
+    """승인 목록에 없는 background_id."""
+
+
+class UnknownCostumeError(LookupError):
+    """승인 목록에 없는 costume_id."""
 
 
 class UnknownStyleError(LookupError):
     """승인 목록에 없는 style_id."""
 
 
-# 승인된 preset_id. API 명세서 v0.1의 예시 ID가 _001(궁궐 앞마당)이고, 같은 규칙으로
-# 배경마다 번호를 붙인다.
-_PRESET_SPECS: dict[str, tuple] = {   # (costume, background[, prompt_id])
-    "JOSEON_MALE_001": (CostumeId.NAVY_ROBE_GAT, BackgroundId.PALACE_COURTYARD),
-    "JOSEON_MALE_002": (CostumeId.NAVY_ROBE_GAT, BackgroundId.PALACE_GATE),
-    "JOSEON_MALE_003": (CostumeId.NAVY_ROBE_GAT, BackgroundId.THRONE_HALL),
-    "JOSEON_MALE_004": (CostumeId.NAVY_ROBE_GAT, BackgroundId.HANOK_ALLEY),
-    "JOSEON_FEMALE_001": (CostumeId.RED_ROBE_GACHE, BackgroundId.PALACE_COURTYARD),
-    "JOSEON_FEMALE_002": (CostumeId.RED_ROBE_GACHE, BackgroundId.PALACE_GATE),
-    "JOSEON_FEMALE_003": (CostumeId.RED_ROBE_GACHE, BackgroundId.THRONE_HALL),
-    "JOSEON_FEMALE_004": (CostumeId.RED_ROBE_GACHE, BackgroundId.HANOK_ALLEY),
-    # 의례 프리셋: 의례마다 배경 1장, 의상은 남/여. MALE/FEMALE은 의상 계열 이름이다.
-    "DOL_MALE": (CostumeId.DOL_MALE, BackgroundId.DOL, "JOSEON_DOL_CHILD_V2"),
-    "DOL_FEMALE": (CostumeId.DOL_FEMALE, BackgroundId.DOL, "JOSEON_DOL_CHILD_V2"),
-    "CHORYE_MALE": (CostumeId.CHORYE_MALE, BackgroundId.CHORYE, "JOSEON_CEREMONY_V1"),
-    "CHORYE_FEMALE": (CostumeId.CHORYE_FEMALE, BackgroundId.CHORYE, "JOSEON_CEREMONY_V1"),
-    "HWANGAP_MALE": (CostumeId.HWANGAP_MALE, BackgroundId.HWANGAP, "JOSEON_HWANGAP_V1"),
-    "HWANGAP_FEMALE": (CostumeId.HWANGAP_FEMALE, BackgroundId.HWANGAP, "JOSEON_HWANGAP_V1"),
+class UnknownPresetError(LookupError):
+    """구 preset_id 별칭 목록에 없는 값(스크립트 전용 경로)."""
+
+
+# 본문 프롬프트는 의상이 정한다. 돌복은 관람객을 돌 아기로, 환갑 의상은 60세로 그리는
+# 프롬프트가 필요하고, 그 지시는 의상(연령대가 드러나는 옷)에 묶여 있기 때문이다. 배경은
+# {placement} 문구만 바꾼다(_BACKGROUNDS).
+_COSTUME_PROMPTS: dict[CostumeId, str] = {
+    CostumeId.DOL_MALE: "JOSEON_DOL_CHILD_V2",
+    CostumeId.DOL_FEMALE: "JOSEON_DOL_CHILD_V2",
+    CostumeId.CHORYE_MALE: "JOSEON_CEREMONY_V1",
+    CostumeId.CHORYE_FEMALE: "JOSEON_CEREMONY_V1",
+    CostumeId.HWANGAP_MALE: "JOSEON_HWANGAP_V1",
+    CostumeId.HWANGAP_FEMALE: "JOSEON_HWANGAP_V1",
 }
 
 
-@lru_cache(maxsize=1)
-def _registry() -> dict[str, Preset]:
+def resolve(background_id: str, costume_id: str, style_id: str) -> Preset:
+    """API 명세서 v0.4 IMG-001의 세 ID를 Preset으로 푼다.
+
+    검사 순서는 명세 1.5절대로 background → costume → style이며, 처음 틀린 것 하나만
+    예외로 올린다. 세 값은 독립이라 어떤 조합이든 유효하다(명세 2.2절).
+    """
+    try:
+        background = BackgroundId(background_id)
+    except ValueError:
+        raise UnknownBackgroundError(background_id) from None
+    try:
+        costume = CostumeId(costume_id)
+    except ValueError:
+        raise UnknownCostumeError(costume_id) from None
+    if style_id not in STYLES:
+        raise UnknownStyleError(style_id)
+
     assets = get_settings().assets_dir
-    return {
-        preset_id: Preset(
-            preset_id=preset_id,
-            costume_id=spec[0],
-            background_id=spec[1],
-            costume_path=assets / _COSTUMES[spec[0]].image,
-            background_path=assets / _BACKGROUNDS[spec[1]].image,
-            prompt_id=spec[2] if len(spec) > 2 else _PROMPT_ID,
-        )
-        for preset_id, spec in _PRESET_SPECS.items()
-    }
+    return Preset(
+        costume_id=costume,
+        background_id=background,
+        costume_path=assets / _COSTUMES[costume].image,
+        background_path=assets / _BACKGROUNDS[background].image,
+        prompt_id=_COSTUME_PROMPTS.get(costume, _PROMPT_ID),
+        style_id=style_id,
+    )
+
+
+# 구 preset_id(명세 v0.3까지) → (배경, 의상). API는 더 이상 받지 않고(422), 실험
+# 스크립트와 테스트가 짧은 이름으로 조합을 고를 때만 쓴다. 명세 v0.4 표 1-11과 같다.
+LEGACY_PRESETS: dict[str, tuple[BackgroundId, CostumeId]] = {
+    "JOSEON_MALE_001": (BackgroundId.PALACE_COURTYARD, CostumeId.NAVY_ROBE_GAT),
+    "JOSEON_MALE_002": (BackgroundId.PALACE_GATE, CostumeId.NAVY_ROBE_GAT),
+    "JOSEON_MALE_003": (BackgroundId.THRONE_HALL, CostumeId.NAVY_ROBE_GAT),
+    "JOSEON_MALE_004": (BackgroundId.HANOK_ALLEY, CostumeId.NAVY_ROBE_GAT),
+    "JOSEON_FEMALE_001": (BackgroundId.PALACE_COURTYARD, CostumeId.RED_ROBE_GACHE),
+    "JOSEON_FEMALE_002": (BackgroundId.PALACE_GATE, CostumeId.RED_ROBE_GACHE),
+    "JOSEON_FEMALE_003": (BackgroundId.THRONE_HALL, CostumeId.RED_ROBE_GACHE),
+    "JOSEON_FEMALE_004": (BackgroundId.HANOK_ALLEY, CostumeId.RED_ROBE_GACHE),
+    "DOL_MALE": (BackgroundId.DOL, CostumeId.DOL_MALE),
+    "DOL_FEMALE": (BackgroundId.DOL, CostumeId.DOL_FEMALE),
+    "CHORYE_MALE": (BackgroundId.CHORYE, CostumeId.CHORYE_MALE),
+    "CHORYE_FEMALE": (BackgroundId.CHORYE, CostumeId.CHORYE_FEMALE),
+    "HWANGAP_MALE": (BackgroundId.HWANGAP, CostumeId.HWANGAP_MALE),
+    "HWANGAP_FEMALE": (BackgroundId.HWANGAP, CostumeId.HWANGAP_FEMALE),
+}
 
 
 def get_preset(preset_id: str, style_id: str = DEFAULT_STYLE_ID) -> Preset:
+    """구 preset_id 별칭으로 조합을 고른다. 스크립트·테스트 전용이며 API 경로는 resolve()."""
     try:
-        base = _registry()[preset_id]
+        background, costume = LEGACY_PRESETS[preset_id]
     except KeyError as exc:
         raise UnknownPresetError(preset_id) from exc
-    if style_id not in STYLES:
-        raise UnknownStyleError(style_id)
-    return base if style_id == base.style_id else replace(base, style_id=style_id)
+    return resolve(background.value, costume.value, style_id)
 
 
 def list_presets() -> list[str]:
-    return sorted(_registry())
+    """구 preset_id 별칭 목록(스크립트의 --preset 선택지)."""
+    return sorted(LEGACY_PRESETS)
+
+
+def list_backgrounds() -> list[str]:
+    return [b.value for b in BackgroundId]
+
+
+def list_costumes() -> list[str]:
+    return [c.value for c in CostumeId]
 
 
 def list_styles() -> list[str]:
@@ -452,13 +493,11 @@ def list_styles() -> list[str]:
 
 
 def verify_assets() -> list[str]:
-    """등록된 프리셋의 자산 파일이 실제로 있는지 확인. 없는 경로 목록을 돌려준다.
+    """등록된 배경·의상 자산 파일이 실제로 있는지 확인. 없는 경로 목록을 돌려준다.
 
     기동 시 한 번 확인해서 자산 누락을 런타임이 아니라 부팅 때 잡는다.
     """
-    missing: list[str] = []
-    for preset in _registry().values():
-        for path in (preset.costume_path, preset.background_path):
-            if not path.exists():
-                missing.append(str(path))
-    return sorted(set(missing))
+    assets = get_settings().assets_dir
+    paths = [assets / spec.image for spec in _COSTUMES.values()]
+    paths += [assets / spec.image for spec in _BACKGROUNDS.values()]
+    return sorted({str(path) for path in paths if not path.exists()})

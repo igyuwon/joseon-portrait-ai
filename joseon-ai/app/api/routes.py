@@ -8,7 +8,7 @@
          200 OK        — 입력 품질 불합격(INPUT_REJECTED). 오류가 아니라 정상적인
                          판정 결과이고 서비스가 재촬영 화면으로 분기해야 하므로
                          2xx + reason_code로 돌려준다.
-         404           — 승인되지 않은 preset_id
+         404           — 승인되지 않은 background_id / costume_id / style_id
          422           — 필수 필드 누락, 잘못된 Base64, 허용하지 않는 필드
          413           — 본문 초과
          429           — 대기열 포화
@@ -28,7 +28,8 @@ from ..schemas import (ApiError, CancelAccepted, GenerationAccepted, GenerationR
                        ReasonCode)
 from ..security import require_api_key
 from ..services import input_quality
-from ..services.preset_registry import UnknownPresetError, UnknownStyleError, get_preset
+from ..services.preset_registry import (UnknownBackgroundError, UnknownCostumeError,
+                                        UnknownStyleError, resolve)
 
 router = APIRouter()
 
@@ -60,7 +61,8 @@ def _require_ready(request: Request) -> None:
                  200: {"model": GenerationAccepted, "description": "입력 품질 거절 (INPUT_REJECTED)"},
                  400: {"model": ApiError, "description": "잘못된 Content-Length"},
                  401: {"model": ApiError, "description": "인증 실패"},
-                 404: {"model": ApiError, "description": "UNKNOWN_PRESET / UNKNOWN_STYLE"},
+                 404: {"model": ApiError,
+                       "description": "UNKNOWN_BACKGROUND / UNKNOWN_COSTUME / UNKNOWN_STYLE"},
                  413: {"model": ApiError, "description": "요청 본문 크기 초과"},
                  429: {"model": ApiError, "description": "QUEUE_FULL"},
                  503: {"model": ApiError, "description": "MODEL_LOADING (기동 직후 모델 적재 중)"},
@@ -73,12 +75,16 @@ def create_generation(payload: GenerationRequest, request: Request,
     settings = get_settings()
     store = _store(request)
 
-    # 승인된 preset_id·style_id만 허용한다(§11 완료 정의 1번).
+    # 승인된 background_id·costume_id·style_id만 허용한다(§11 완료 정의 1번).
+    # 명세 1.5절: 배경 → 의상 → 화풍 순서로 검사해 처음 틀린 것 하나만 404로 알린다.
     try:
-        preset = get_preset(payload.preset_id, style_id=payload.style_id)
-    except UnknownPresetError:
+        preset = resolve(payload.background_id, payload.costume_id, payload.style_id)
+    except UnknownBackgroundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                            detail=ReasonCode.UNKNOWN_PRESET.value) from None
+                            detail=ReasonCode.UNKNOWN_BACKGROUND.value) from None
+    except UnknownCostumeError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail=ReasonCode.UNKNOWN_COSTUME.value) from None
     except UnknownStyleError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail=ReasonCode.UNKNOWN_STYLE.value) from None
@@ -96,14 +102,16 @@ def create_generation(payload: GenerationRequest, request: Request,
 
     if decoded is None:
         job = store.record_rejected_input(
-            preset_id=preset.preset_id, style_id=preset.style_id, input_quality=report)
+            background_id=preset.background_id.value, costume_id=preset.costume_id.value,
+            style_id=preset.style_id, input_quality=report)
         response.status_code = status.HTTP_200_OK
         return GenerationAccepted(job_id=job.job_id, status=job.status,
                                   reason_code=job.reason_code)
 
     try:
         job = store.enqueue(
-            preset_id=preset.preset_id, style_id=preset.style_id, face_image=decoded.image,
+            background_id=preset.background_id.value, costume_id=preset.costume_id.value,
+            style_id=preset.style_id, face_image=decoded.image,
             face_box=decoded.face_box, input_quality=report)
     except QueueFullError:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,

@@ -27,11 +27,7 @@ def _env(monkeypatch):
     monkeypatch.setenv("JOSEON_MIN_OUTPUT_SIDE", "256")
     monkeypatch.setenv("JOSEON_MIN_IDENTITY", "0.0")   # 대리 지표라 통과만 확인
     monkeypatch.setenv("JOSEON_OUTPUT_REQUIRE_FACE", "0")
-    # 프리셋 레지스트리는 lru_cache를 쓰므로 환경이 바뀌면 비워 준다.
-    from app.services import preset_registry
-    preset_registry._registry.cache_clear()
     yield
-    preset_registry._registry.cache_clear()
 
 
 def png_bytes(image: Image.Image) -> bytes:
@@ -93,12 +89,13 @@ def client():
         yield test_client
 
 
-def make_request(face_png: bytes, preset_id: str = "JOSEON_MALE_001",
-                 mime: str = "image/png", style_id: str | None = None) -> dict:
-    body = {
-        "preset_id": preset_id,
+def make_request(face_png: bytes, background_id: str = "PALACE_COURTYARD",
+                 costume_id: str = "NAVY_ROBE_GAT", style_id: str = "PHOTOREAL_V1",
+                 mime: str = "image/png") -> dict:
+    """API 명세서 v0.4 IMG-001 요청 본문. 세 ID는 모두 필수다."""
+    return {
         "face_image": {"mime_type": mime, "data_base64": b64(face_png)},
+        "background_id": background_id,
+        "costume_id": costume_id,
+        "style_id": style_id,
     }
-    if style_id is not None:   # 생략하면 서버 기본 화풍(PHOTOREAL_V1)
-        body["style_id"] = style_id
-    return body

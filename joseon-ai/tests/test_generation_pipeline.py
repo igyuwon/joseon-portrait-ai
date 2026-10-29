@@ -13,16 +13,59 @@ from app.schemas import JobStatus, QualityReport, ReasonCode
 from app.services import output_quality
 from app.services.generator import (GenerationError, StubGenerator,
                                     build_generator)
-from app.services.preset_registry import (BackgroundId, CostumeId,
-                                          UnknownPresetError, get_preset,
-                                          list_presets, verify_assets)
+from app.services.preset_registry import (BackgroundId, CostumeId, UnknownBackgroundError,
+                                          UnknownCostumeError, UnknownPresetError,
+                                          UnknownStyleError, get_preset, list_backgrounds,
+                                          list_costumes, list_presets, list_styles, resolve,
+                                          verify_assets)
 from app.workers.gpu_worker import GpuWorker
 
 
 # ------------------------------------------------------------------ 프리셋
 
-def test_registered_presets():
-    """명세서 v0.1의 예시 ID와 의례 프리셋 6종이 등록되고, 조합이 겹치지 않는다."""
+def test_registered_selections_match_spec_v04():
+    """명세서 v0.4 표 1-8·1-9·1-10의 배경 7종·의상 8종·화풍 3종이 등록돼 있다."""
+    assert list_backgrounds() == ["PALACE_COURTYARD", "PALACE_GATE", "THRONE_HALL", "HANOK_ALLEY",
+                                  "DOL", "CHORYE", "HWANGAP"]
+    assert list_costumes() == ["NAVY_ROBE_GAT", "RED_ROBE_GACHE", "DOL_MALE", "DOL_FEMALE",
+                               "CHORYE_MALE", "CHORYE_FEMALE", "HWANGAP_MALE", "HWANGAP_FEMALE"]
+    assert list_styles() == ["PHOTOREAL_V1", "KOREAN_INK_COLOR_V1", "KOREAN_2D_ANIMATION_V1"]
+
+
+def test_every_combination_resolves():
+    """배경·의상·화풍은 독립 선택이라 모든 조합이 유효하다(명세 2.2절)."""
+    for bg, costume, style in itertools.product(list_backgrounds(), list_costumes(),
+                                                list_styles()):
+        preset = resolve(bg, costume, style)
+        assert preset.background_id.value == bg and preset.costume_id.value == costume
+        assert preset.style_id == style
+        assert preset.costume_path.exists() and preset.background_path.exists()
+        assert "{placement}" not in preset.prompt
+
+
+def test_resolve_checks_background_then_costume_then_style():
+    """명세 1.5절: 처음 틀린 값 하나만 알린다."""
+    with pytest.raises(UnknownBackgroundError):
+        resolve("NOPE", "NOPE", "NOPE")
+    with pytest.raises(UnknownCostumeError):
+        resolve("PALACE_COURTYARD", "NOPE", "NOPE")
+    with pytest.raises(UnknownStyleError):
+        resolve("PALACE_COURTYARD", "NAVY_ROBE_GAT", "NOPE")
+
+
+def test_costume_selects_prompt():
+    """본문 프롬프트는 의상이 정한다(돌복 → 아기, 환갑 → 60세, 초례 → 의례, 그 외 기본)."""
+    assert resolve("DOL", "DOL_MALE", "PHOTOREAL_V1").prompt_id == "JOSEON_DOL_CHILD_V2"
+    assert resolve("HWANGAP", "HWANGAP_FEMALE", "PHOTOREAL_V1").prompt_id == "JOSEON_HWANGAP_V1"
+    assert resolve("CHORYE", "CHORYE_MALE", "PHOTOREAL_V1").prompt_id == "JOSEON_CEREMONY_V1"
+    assert resolve("PALACE_GATE", "NAVY_ROBE_GAT", "PHOTOREAL_V1").prompt_id == "JOSEON_ROYAL_PORTRAIT_V3"
+    # 의례 의상을 궁궐 배경에 입혀도 의상의 프롬프트를 따르고 배치 문구는 배경을 따른다.
+    mixed = resolve("PALACE_COURTYARD", "DOL_FEMALE", "PHOTOREAL_V1")
+    assert mixed.prompt_id == "JOSEON_DOL_CHILD_V2" and "stone path" in mixed.prompt
+
+
+def test_legacy_preset_aliases():
+    """구 preset_id 별칭(명세 v0.4 표 1-11)은 스크립트용으로만 남고 조합이 겹치지 않는다."""
     presets = list_presets()
     assert {"JOSEON_MALE_001", "JOSEON_FEMALE_001"} <= set(presets)
     assert {"DOL_MALE", "DOL_FEMALE", "CHORYE_MALE", "CHORYE_FEMALE",
@@ -114,11 +157,12 @@ def test_preset_assets_are_three_four_portrait():
 # ------------------------------------------------------------------ 생성기
 
 def test_stub_generator_produces_image():
-    preset = get_preset("JOSEON_FEMALE_001")
+    preset = resolve("PALACE_COURTYARD", "RED_ROBE_GACHE", "PHOTOREAL_V1")
     output = StubGenerator().generate(Image.new("RGB", (200, 260), (220, 180, 160)),
                                       preset)
     assert output.image.size == Image.open(preset.background_path).size
-    assert output.meta["preset_id"] == "JOSEON_FEMALE_001"
+    assert output.meta["background_id"] == "PALACE_COURTYARD"
+    assert output.meta["costume_id"] == "RED_ROBE_GACHE"
 
 
 def test_diffusion_generator_is_configured():
@@ -250,7 +294,7 @@ def test_stub_generator_accepts_face_box():
     preset = get_preset("JOSEON_MALE_001")
     output = StubGenerator().generate(
         Image.new("RGB", (200, 260), (220, 180, 160)), preset, (10, 10, 60, 60))
-    assert output.meta["preset_id"] == "JOSEON_MALE_001"
+    assert output.meta["costume_id"] == "NAVY_ROBE_GAT"
 
 
 # ------------------------------------------------------------------ 출력 검사
@@ -292,7 +336,8 @@ def test_worker_runs_job_end_to_end():
     worker.start()
     try:
         job = store.enqueue(
-            preset_id="JOSEON_MALE_001",
+            background_id="PALACE_COURTYARD", costume_id="NAVY_ROBE_GAT",
+            style_id="PHOTOREAL_V1",
             face_image=Image.new("RGB", (300, 400), (210, 180, 160)),
             face_box=(50, 50, 120, 120),
             input_quality=QualityReport(passed=True))
@@ -322,7 +367,8 @@ def test_generation_timeout(monkeypatch):
     worker.start()
     try:
         job = store.enqueue(
-            preset_id="JOSEON_MALE_001",
+            background_id="PALACE_COURTYARD", costume_id="NAVY_ROBE_GAT",
+            style_id="PHOTOREAL_V1",
             face_image=Image.new("RGB", (300, 400)), face_box=(0, 0, 50, 50),
             input_quality=QualityReport(passed=True))
 
@@ -342,14 +388,15 @@ def test_generation_timeout(monkeypatch):
 
 # ------------------------------------------------------------------ 화풍
 
-def test_styles_registered_and_default_is_photoreal():
+def test_styles_registered_and_api_requires_style():
     from app.schemas import GenerationRequest
-    from app.services.preset_registry import DEFAULT_STYLE_ID, list_styles
+    from app.services.preset_registry import DEFAULT_STYLE_ID
 
     assert list_styles() == ["PHOTOREAL_V1", "KOREAN_INK_COLOR_V1", "KOREAN_2D_ANIMATION_V1"]
     assert DEFAULT_STYLE_ID == "PHOTOREAL_V1"
-    # API 스키마의 기본값(리터럴)은 레지스트리 기본값과 같아야 한다.
-    assert GenerationRequest.model_fields["style_id"].default == DEFAULT_STYLE_ID
+    # 명세 v0.4: 세 ID는 모두 필수. API 스키마에 숨은 기본값이 없어야 한다.
+    for name in ("background_id", "costume_id", "style_id"):
+        assert GenerationRequest.model_fields[name].is_required(), name
     assert get_preset("JOSEON_MALE_001").style_id == DEFAULT_STYLE_ID
 
 

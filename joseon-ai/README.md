@@ -2,8 +2,8 @@
 
 `joseon_ai_implementation_guide.md`(설계 초안)를 따라 구현한 FastAPI 비동기 작업 API.
 
-얼굴 사진 1장과 승인된 `preset_id`를 받아, 서버가 보관한 의상·배경
-프리셋과 고정 프롬프트로 조선시대 인물 합성 이미지를 생성한다.
+얼굴 사진 1장과 승인된 `background_id`·`costume_id`·`style_id`를 받아, 서버가
+보관한 의상·배경 자산과 고정 프롬프트로 조선시대 인물 합성 이미지를 생성한다.
 
 ## 빠르게 실행
 
@@ -34,7 +34,7 @@ curl -s http://127.0.0.1:8077/health
 | §3.1 출력 품질 검사 | 구현 (정체성 지표는 **대리 지표**) |
 | §3.1 안전성 검사 | **자리표시자** — 호출 지점만 구현 |
 | §4.3 취소·폐기 | 구현 |
-| §2.1 preset_id 전용, 자유 프롬프트 차단 | 구현 |
+| §2.1 등록 ID(배경·의상·화풍) 전용, 자유 프롬프트 차단 | 구현 |
 | §8 인증·본문 제한·이미지 미저장 | 구현 |
 | 생성 모델 추론 | **연결 완료** (Qwen-Image-Edit-2509, 근거리 장면 생성) |
 
@@ -48,7 +48,7 @@ app/
 ├─ config.py                임계값·시간제한 (전부 환경변수)
 ├─ services/
 │  ├─ input_quality.py      얼굴 수·크기·흐림·포즈 (OpenCV, CPU)
-│  ├─ preset_registry.py    preset_id(의상 × 배경) → 의상·배경·프롬프트
+│  ├─ preset_registry.py    background_id·costume_id·style_id → 자산·프롬프트
 │  ├─ generator.py          추론 wrapper (Stub / Diffusion)
 │  └─ output_quality.py     얼굴 검출·정체성·안전성
 ├─ workers/gpu_worker.py    별도 스레드, 생성 타임아웃 감시
@@ -58,14 +58,17 @@ app/
 
 ## 설계 판단과 근거
 
-### preset_id만 받는다
+### 등록된 ID만 받는다
 
-가이드 §2.1의 권장안이자 API 명세서 v0.1의 형식이다. 클라이언트가 의상·배경
-이미지나 프롬프트를 치환할 수 없어야 통제형 조건에 부합한다. `GenerationRequest`에
-`extra="forbid"`를 걸어 `prompt` 같은 임의 필드를 보내면 422로 거절한다.
+가이드 §2.1의 권장안이다. 클라이언트가 의상·배경 이미지나 프롬프트를 치환할 수
+없어야 통제형 조건에 부합한다. `GenerationRequest`에 `extra="forbid"`를 걸어
+`prompt` 같은 임의 필드를 보내면 422로 거절한다.
 
-preset_id 하나가 의상 × 배경 조합 하나다(`JOSEON_MALE_001`~`004`,
-`JOSEON_FEMALE_001`~`004`). MALE/FEMALE은 의상 계열 이름일 뿐 관람객 성별 제한이
+API 명세서 v0.4부터 요청은 `background_id`·`costume_id`·`style_id` 세 값을 따로
+고른다(모두 필수, 모든 조합 유효). v0.3까지는 의상 × 배경 조합 하나를 `preset_id`
+(`JOSEON_MALE_001` 등)로 받았고, 그 ID는 `LEGACY_PRESETS`에 스크립트용 별칭으로만
+남아 API는 받지 않는다. 본문 프롬프트는 의상이 정하고(돌복 → 아기, 환갑 → 60세),
+인물 배치 문구는 배경이 정한다. MALE/FEMALE은 의상 계열 이름일 뿐 관람객 성별 제한이
 아니라서, 프롬프트도 성별 표현 없이 "the person / their"로 쓴다.
 
 ### 인증은 꺼 두고 운영한다
@@ -134,7 +137,8 @@ HTTP 코드는 **200**을 쓴다. 입력 미달은 서버 오류가 아니라 �
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
-  --face tests/fixtures/selfie.jpg --preset JOSEON_MALE_001 \
+  --face tests/fixtures/selfie.jpg --background PALACE_COURTYARD \
+  --costume NAVY_ROBE_GAT --style PHOTOREAL_V1 \
   --out /tmp/out.png --debug-dir /tmp/debug
 ```
 
@@ -159,17 +163,21 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
 
 ## 프리셋 자산
 
-| 의상 | 파일 | preset_id |
+| costume_id | 의상 | 파일 |
 |---|---|---|
-| 남색 포 + 갓 | `assets/costume_male.png` | `JOSEON_MALE_00x` |
-| 붉은 포 + 가체·떨잠 | `assets/costume_female.png` | `JOSEON_FEMALE_00x` |
+| `NAVY_ROBE_GAT` | 남색 포 + 갓 | `assets/costume_male.png` |
+| `RED_ROBE_GACHE` | 붉은 포 + 가체·떨잠 | `assets/costume_female.png` |
+| `DOL_MALE` / `DOL_FEMALE` | 돌복 | `assets/costume_dol_*.png` |
+| `CHORYE_MALE` / `CHORYE_FEMALE` | 초례 신랑·신부 | `assets/costume_chorye_*.png` |
+| `HWANGAP_MALE` / `HWANGAP_FEMALE` | 환갑 | `assets/costume_hwangap_*.png` |
 
-| 번호 | 배경 | 파일 | 출처 |
+| background_id | 배경 | 파일 | 출처 |
 |---|---|---|---|
-| `001` | 궁궐 앞마당 | `assets/background_palace.png` | 기존 배경 |
-| `002` | 궁궐 정문 | `assets/background_palace_gate.png` | `data/place/catle.jpg` 3:4 크롭 |
-| `003` | 정전 어좌 앞 | `assets/background_throne_hall.png` | `data/place/catle_in.jpg` 3:4 크롭 |
-| `004` | 기와 골목 | `assets/background_hanok_alley.png` | `data/place/town_2.jpg` 3:4 크롭 |
+| `PALACE_COURTYARD` | 궁궐 앞마당 | `assets/background_palace.png` | 기존 배경 |
+| `PALACE_GATE` | 궁궐 정문 | `assets/background_palace_gate.png` | `data/place/catle.jpg` 3:4 크롭 |
+| `THRONE_HALL` | 정전 어좌 앞 | `assets/background_throne_hall.png` | `data/place/catle_in.jpg` 3:4 크롭 |
+| `HANOK_ALLEY` | 기와 골목 | `assets/background_hanok_alley.png` | `data/place/town_2.jpg` 3:4 크롭 |
+| `DOL` / `CHORYE` / `HWANGAP` | 돌잔치·초례청·환갑잔치 | `assets/background_{dol,chorye,hwangap}.png` | 2026-10-20 사용자 제공 자산 |
 
 모든 자산은 3:4로 §2.3의 비율 요구를 만족하며 테스트가 비율을 검사한다.
 

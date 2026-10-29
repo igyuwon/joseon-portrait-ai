@@ -1,7 +1,7 @@
 # 백엔드 연동 API
 
-서비스 백엔드와 합의한 **API 명세서 v0.1(IMG-API-001)** 과 같은 동작이다. 백엔드가
-사진과 프리셋 ID를 보내면 AI 서버가 작업 ID를 발급한다. 백엔드는 약 2초 간격으로
+서비스 백엔드와 합의한 **API 명세서 v0.4(API-I4)** 와 같은 동작이다. 백엔드가
+사진과 배경·의상·화풍 ID를 보내면 AI 서버가 작업 ID를 발급한다. 백엔드는 약 2초 간격으로
 결과를 조회한다.
 
 ## 실행
@@ -38,55 +38,67 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 
 ## 생성 요청·응답
 
+API 명세서 v0.4 IMG-001. 사용자 사진 1장과 배경·의상·화풍 ID 세 개를 보낸다. 세 ID는
+모두 필수이고 서로 독립이라 어떤 조합이든 유효하다. v0.3까지의 `preset_id`는 받지
+않는다(보내면 422).
+
 | 필드 | 타입 | 필수 | 값 |
 |---|---|---|---|
-| `preset_id` | string | O | 아래 프리셋 목록 중 하나 |
-| `style_id` | string | — | 화풍. 아래 화풍 목록 중 하나. 생략하면 `PHOTOREAL_V1` |
 | `face_image.mime_type` | string | O | `image/jpeg` / `image/png` |
 | `face_image.data_base64` | string | O | 접두사 없는 Base64 |
+| `background_id` | string | O | 아래 배경 목록 중 하나 |
+| `costume_id` | string | O | 아래 의상 목록 중 하나 |
+| `style_id` | string | O | 아래 화풍 목록 중 하나 |
 
 ```json
 {
-  "preset_id": "JOSEON_MALE_001",
-  "style_id": "PHOTOREAL_V1",
   "face_image": {
     "mime_type": "image/jpeg",
     "data_base64": "<실제 이미지의 Base64로 대체>"
-  }
+  },
+  "background_id": "PALACE_COURTYARD",
+  "costume_id": "NAVY_ROBE_GAT",
+  "style_id": "PHOTOREAL_V1"
 }
 ```
 
-| `preset_id` | 의상 | 배경 |
-|---|---|---|
-| `JOSEON_MALE_001` | 남색 포 + 갓 | 궁궐 앞마당 |
-| `JOSEON_MALE_002` | 남색 포 + 갓 | 궁궐 정문 |
-| `JOSEON_MALE_003` | 남색 포 + 갓 | 정전 내부 어좌 앞 |
-| `JOSEON_MALE_004` | 남색 포 + 갓 | 기와집 골목 |
-| `JOSEON_FEMALE_001` | 붉은 포 + 가체·떨잠 | 궁궐 앞마당 |
-| `JOSEON_FEMALE_002` | 붉은 포 + 가체·떨잠 | 궁궐 정문 |
-| `JOSEON_FEMALE_003` | 붉은 포 + 가체·떨잠 | 정전 내부 어좌 앞 |
-| `JOSEON_FEMALE_004` | 붉은 포 + 가체·떨잠 | 기와집 골목 |
-| `DOL_MALE` | 남아 돌복 + 복건 | 돌잔치(돌상·병풍). 관람객을 돌을 맞은 아기로 그린다 |
-| `DOL_FEMALE` | 여아 돌복 + 굴레 | 돌잔치(돌상·병풍). 관람객을 돌을 맞은 아기로 그린다 |
-| `CHORYE_MALE` | 신랑 사모관대 | 초례청(초례상·병풍) |
-| `CHORYE_FEMALE` | 신부 활옷·화관 | 초례청(초례상·병풍) |
-| `HWANGAP_MALE` | 환갑 남성 도포 + 사모 | 환갑잔치(고임상·병풍). 관람객을 60세 모습으로 그린다 |
-| `HWANGAP_FEMALE` | 환갑 여성 원삼 + 족두리 | 환갑잔치(고임상·병풍). 관람객을 60세 모습으로 그린다 |
+| `background_id` | 배경 |
+|---|---|
+| `PALACE_COURTYARD` | 궁궐 앞마당 |
+| `PALACE_GATE` | 궁궐 정문 |
+| `THRONE_HALL` | 정전 내부 어좌 앞 |
+| `HANOK_ALLEY` | 기와집 골목 |
+| `DOL` | 돌잔치(돌상·병풍) |
+| `CHORYE` | 초례청(초례상·기러기) |
+| `HWANGAP` | 환갑잔치(고임상·십장생 병풍) |
 
-MALE/FEMALE은 의상 계열 이름이며 관람객 성별 제한이 아니다. 누구나 어느 프리셋이든
-고를 수 있다. 의상·배경 이미지와 프롬프트는 `preset_id`로 서버가 결정한다.
+| `costume_id` | 의상 |
+|---|---|
+| `NAVY_ROBE_GAT` | 남색 포 + 갓 |
+| `RED_ROBE_GACHE` | 붉은 포 + 가체·떨잠 |
+| `DOL_MALE` | 남아 돌복 + 복건. 관람객을 돌을 맞은 아기로 그린다 |
+| `DOL_FEMALE` | 여아 돌복 + 조바위. 관람객을 돌을 맞은 아기로 그린다 |
+| `CHORYE_MALE` | 신랑 단령·흉배 + 사모 |
+| `CHORYE_FEMALE` | 신부 활옷 + 화관 |
+| `HWANGAP_MALE` | 환갑 남성 도포 + 갓. 관람객을 60세 모습으로 그린다 |
+| `HWANGAP_FEMALE` | 환갑 여성 원삼 + 족두리. 관람객을 60세 모습으로 그린다 |
+
+MALE/FEMALE은 의상 계열 이름이며 관람객 성별 제한이 아니다. 누구나 어느 값이든
+고를 수 있다. 의상·배경 이미지와 프롬프트는 ID로 서버가 결정하며, 본문 프롬프트는
+의상이(돌복·환갑·초례·기본), 인물 배치 문구는 배경이 정한다. 의례 배경·의상은 같은
+의례끼리 조합할 때를 기준으로 검수했고, 다른 조합도 접수는 되지만 결과 품질은 검수 전이다.
 
 | `style_id` | 화풍 |
 |---|---|
-| `PHOTOREAL_V1` | 사진(기본값). 스튜디오 인물 사진 |
-| `KOREAN_INK_COLOR_V1` | 한지 위 수묵담채화 |
-| `KOREAN_2D_ANIMATION_V1` | 손으로 그린 2D 애니메이션 |
+| `PHOTOREAL_V1` | 실사. 스튜디오 인물 사진 |
+| `KOREAN_INK_COLOR_V1` | 동양화. 한지 위 수묵담채화 |
+| `KOREAN_2D_ANIMATION_V1` | 애니메이션. 손으로 그린 2D |
 
-화풍은 장면 전체(얼굴·의상·배경)에 같은 양식으로 적용된다. 어느 프리셋에나 어느 화풍이든
-조합할 수 있다.
-등록되지 않은 `preset_id`는 404 `UNKNOWN_PRESET`, 등록되지 않은 `style_id`는 404
-`UNKNOWN_STYLE`, 필수 필드 누락·`prompt` 등
-허용하지 않는 필드는 422로 거절한다. 본문은 Base64를 포함해 기본 12 MiB 이하여야 한다. 입력 사진의 짧은 변은
+화풍은 장면 전체(얼굴·의상·배경)에 같은 양식으로 적용된다. 동양화·애니메이션은
+프롬프트만 등록된 상태이고 검수 데이터가 아직 없다. 등록되지 않은 값은 배경 → 의상 →
+화풍 순서로 검사해 처음 틀린 것 하나를 404 `UNKNOWN_BACKGROUND` / `UNKNOWN_COSTUME` /
+`UNKNOWN_STYLE`로 알린다. 필수 필드 누락·`preset_id`·`prompt` 등 허용하지 않는 필드는
+422로 거절한다. 본문은 Base64를 포함해 기본 12 MiB 이하여야 한다. 입력 사진의 짧은 변은
 기본 480px 이상이어야 하며 얼굴 수·크기·흐림·포즈 검사도 통과해야 한다.
 
 서버는 생성 직전에 입력 사진을 얼굴 중심으로 잘라 쓴다. 전신·반신 사진을 보내도
@@ -175,8 +187,8 @@ MALE/FEMALE은 의상 계열 이름이며 관람객 성별 제한이 아니다. 
 | `GENERATION_TIMEOUT` | `GENERATION_TIMEOUT` | 생성 300초 초과 | 기본 결과물 전환 | `JOSEON_GENERATION_TIMEOUT_SEC` |
 | `CANCELLED` | `CANCELLED` | 취소 완료 | 체험 종료 | — |
 
-`UNKNOWN_PRESET`(404), `QUEUE_FULL`(429)은 작업이 만들어지지 않는 HTTP 오류의
-`detail` 값이며 reason_code로는 나오지 않는다(「취소·오류」 참고).
+`UNKNOWN_BACKGROUND`·`UNKNOWN_COSTUME`·`UNKNOWN_STYLE`(404), `QUEUE_FULL`(429)은 작업이
+만들어지지 않는 HTTP 오류의 `detail` 값이며 reason_code로는 나오지 않는다(「취소·오류」 참고).
 
 **기본 결과 반환은 1회다.** 성공 응답을 받은 백엔드는 즉시 PNG로 디코딩해 보관·전달한다.
 다음 조회는 `SUCCEEDED`여도 `result: null`이다. 여러 소비자가 직접 조회하지 말고
@@ -193,7 +205,7 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}` 또는 `CANCEL_REQUESTED`를
 |---|---|
 | 400 | 잘못된 Content-Length |
 | 401 | 인증키 누락·불일치 (`JOSEON_API_KEYS`를 설정한 경우만) |
-| 404 | `UNKNOWN_PRESET`·`UNKNOWN_STYLE`(생성) 또는 `job not found`(조회·취소) |
+| 404 | `UNKNOWN_BACKGROUND`·`UNKNOWN_COSTUME`·`UNKNOWN_STYLE`(생성) 또는 `job not found`(조회·취소) |
 | 409 | 이미 종료된 작업 취소 |
 | 413 | 본문 크기 초과 |
 | 422 | 필수 필드 누락, 잘못된 Base64, 허용하지 않는 필드 |
@@ -227,7 +239,8 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}` 또는 `CANCEL_REQUESTED`를
 ```bash
 ../.venv/bin/python scripts/smoke_api.py \
   --base-url http://127.0.0.1:8077 \
-  --face tests/fixtures/selfie.jpg --preset JOSEON_MALE_001 \
+  --face tests/fixtures/selfie.jpg --background PALACE_COURTYARD \
+  --costume NAVY_ROBE_GAT --style PHOTOREAL_V1 \
   --out outputs/review/api_result.png
 ```
 
@@ -240,7 +253,7 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}` 또는 `CANCEL_REQUESTED`를
 - 자동 테스트 57개 통과: 인증, 요청 검증, 큐 포화·시간 초과, 취소, 동시 결과 조회,
   일회성·반복 수신, 결과 TTL, OpenAPI 응답 명세 포함.
 - 실제 GPU API 연동: 인증 → POST → GET 폴링 → 입력·출력 검사 통과 → PNG 수신 성공.
-  `JOSEON_MALE_001`, 4스텝, 시드 2024로 접수부터 수신까지 86.89초 소요.
+  `JOSEON_MALE_001`(현재의 PALACE_COURTYARD + NAVY_ROBE_GAT), 4스텝, 시드 2024로 접수부터 수신까지 86.89초 소요.
 - 결과: `outputs/review/50_API_근거리_남.png` (1072×1440).
   기준 `44_신규_남.png`와 픽셀이 동일하고, 두 번째 조회는 `result: null`임을 확인.
 - 검증용 서버는 테스트 종료 후 중지했다. 서버 간 연동에는 위 실행 명령을 사용한다.

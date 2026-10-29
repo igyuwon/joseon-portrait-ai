@@ -30,17 +30,28 @@ def test_health(client):
     assert body["queued"] >= 0 and body["running"] >= 0
 
 
-def test_unknown_preset_rejected(client, selfie_bytes):
-    response = client.post("/api/v1/generations",
-                           json=make_request(selfie_bytes, preset_id="NOPE",
-                                             mime="image/jpeg"))
+@pytest.mark.parametrize("change,detail", [
+    ({"background_id": "NOPE"}, ReasonCode.UNKNOWN_BACKGROUND),
+    ({"costume_id": "NOPE"}, ReasonCode.UNKNOWN_COSTUME),
+    ({"style_id": "OIL_PAINTING"}, ReasonCode.UNKNOWN_STYLE),
+    # 여럿이 틀리면 배경 → 의상 → 화풍 순서로 처음 것만 알린다(명세 1.5절).
+    ({"background_id": "NOPE", "costume_id": "NOPE", "style_id": "NOPE"},
+     ReasonCode.UNKNOWN_BACKGROUND),
+    ({"costume_id": "NOPE", "style_id": "NOPE"}, ReasonCode.UNKNOWN_COSTUME),
+])
+def test_unknown_selection_rejected(client, selfie_bytes, change, detail):
+    payload = make_request(selfie_bytes, mime="image/jpeg")
+    payload.update(change)
+    response = client.post("/api/v1/generations", json=payload)
     assert response.status_code == 404
-    assert response.json()["detail"] == ReasonCode.UNKNOWN_PRESET.value
+    assert response.json()["detail"] == detail.value
 
 
 @pytest.mark.parametrize("change", [
-    {"preset_id": None},                       # 필수 필드 누락
-    {"costume_id": "NAVY_ROBE_GAT"},           # 허용하지 않는 필드
+    {"background_id": None},                   # 필수 필드 누락
+    {"costume_id": None},                      # 필수 필드 누락
+    {"style_id": None},                        # 필수 필드 누락(기본값 없음)
+    {"preset_id": "JOSEON_MALE_001"},          # 명세 v0.3까지의 필드, v0.4에서 제거
     {"gender": "MALE"},                        # 허용하지 않는 필드
     {"exhibit_id": "EXHIBIT_001"},             # 명세서 v0.1 이후 제거된 필드
     {"experience_type": "JOSEON_PORTRAIT"},    # 명세서 v0.1 이후 제거된 필드
@@ -52,13 +63,15 @@ def test_invalid_request_is_422(client, selfie_bytes, change):
     assert client.post("/api/v1/generations", json=payload).status_code == 422
 
 
-def test_preset_selects_costume_and_background(client, selfie_bytes):
-    """preset_id에 따라 다른 의상·배경으로 생성한다."""
+def test_selection_picks_costume_and_background(client, selfie_bytes):
+    """background_id·costume_id에 따라 다른 의상·배경으로 생성한다."""
     response = client.post("/api/v1/generations", json=make_request(
-        selfie_bytes, preset_id="JOSEON_FEMALE_004", mime="image/jpeg"))
+        selfie_bytes, background_id="HANOK_ALLEY", costume_id="RED_ROBE_GACHE",
+        mime="image/jpeg"))
     assert response.status_code == 202
     job_id = response.json()["job_id"]
-    assert client.app.state.job_store.get(job_id).preset_id == "JOSEON_FEMALE_004"
+    job = client.app.state.job_store.get(job_id)
+    assert (job.background_id, job.costume_id) == ("HANOK_ALLEY", "RED_ROBE_GACHE")
 
     final = _wait_terminal(client, job_id)
     assert final["status"] == JobStatus.SUCCEEDED.value, final
@@ -198,16 +211,8 @@ def test_health_reports_error_when_model_load_fails(monkeypatch):
         assert response.json()["detail"] == "MODEL_LOAD_FAILED"
 
 
-def test_unknown_style_rejected(client, selfie_bytes):
-    response = client.post("/api/v1/generations",
-                           json=make_request(selfie_bytes, style_id="OIL_PAINTING",
-                                             mime="image/jpeg"))
-    assert response.status_code == 404
-    assert response.json()["detail"] == ReasonCode.UNKNOWN_STYLE.value
-
-
-def test_style_is_optional_and_recorded(client, selfie_bytes):
-    """style_id를 생략하면 PHOTOREAL_V1, 지정하면 그 화풍으로 작업이 만들어진다."""
+def test_style_is_recorded(client, selfie_bytes):
+    """지정한 화풍으로 작업이 만들어진다."""
     store = client.app.state.job_store
     accepted = client.post("/api/v1/generations",
                            json=make_request(selfie_bytes, mime="image/jpeg")).json()

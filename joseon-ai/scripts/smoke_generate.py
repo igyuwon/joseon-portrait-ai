@@ -4,7 +4,10 @@ API를 거치지 않고 generator만 직접 호출해 GPU 경로를 확인한다
 생성에 수 분이 걸리므로 pytest에는 넣지 않는다.
 
     CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
-        --face tests/fixtures/selfie.jpg --preset JOSEON_MALE_001 --out /tmp/out.png
+        --face tests/fixtures/selfie.jpg --background PALACE_COURTYARD \
+        --costume NAVY_ROBE_GAT --style PHOTOREAL_V1 --out /tmp/out.png
+
+--preset 으로 구 preset_id 별칭(JOSEON_MALE_001 등)을 써도 된다(배경·의상 인자를 대신한다).
 
 배경 코드 합성의 중간 단계를 보고 싶으면 --debug-dir 로 의상 생성 결과를 저장한다. 운영에서는 쓰지
 않는다(§8-5 디스크 미저장).
@@ -19,21 +22,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from PIL import Image
 
 from app.services.generator import DiffusionGenerator
-from app.services.preset_registry import get_preset, list_presets
+from app.services.preset_registry import (get_preset, list_backgrounds, list_costumes,
+                                          list_presets, list_styles, resolve)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--face", required=True)
-    parser.add_argument("--preset", default="JOSEON_MALE_001",
-                        choices=list_presets())
+    parser.add_argument("--background", default="PALACE_COURTYARD", choices=list_backgrounds())
+    parser.add_argument("--costume", default="NAVY_ROBE_GAT", choices=list_costumes())
+    parser.add_argument("--style", default="PHOTOREAL_V1", choices=list_styles())
+    parser.add_argument("--preset", default=None, choices=list_presets(),
+                        help="구 preset_id 별칭. 주면 --background/--costume 대신 쓴다")
     parser.add_argument("--out", required=True)
     parser.add_argument("--steps", type=int, default=None)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--debug-dir", default=None)
     args = parser.parse_args()
 
-    preset = get_preset(args.preset)
+    preset = (get_preset(args.preset, style_id=args.style) if args.preset
+              else resolve(args.background, args.costume, args.style))
     face = Image.open(args.face).convert("RGB")
 
     if args.debug_dir:

@@ -19,7 +19,7 @@ from ..queue import JobStore
 from ..schemas import JobStatus, ReasonCode
 from ..services import output_quality
 from ..services.generator import Generator, GenerationError, encode_png
-from ..services.preset_registry import get_preset
+from ..services.preset_registry import resolve
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ class GpuWorker:
                                reason_code=ReasonCode.GENERATION_ERROR)
             return
 
-        preset = get_preset(job.preset_id, style_id=job.style_id)
+        preset = resolve(job.background_id, job.costume_id, job.style_id)
 
         # face_box를 함께 넘긴다. generator가 얼굴 중심 크롭에 쓰며, 입력
         # 검사에서 이미 구한 값이라 검출을 다시 하지 않는다.
