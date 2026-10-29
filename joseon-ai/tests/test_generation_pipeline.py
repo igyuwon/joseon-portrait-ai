@@ -1,6 +1,7 @@
 """생성 파이프라인과 프리셋·출력검사 (가이드 §2, §3)."""
 from __future__ import annotations
 
+import itertools
 import time
 
 import pytest
@@ -45,9 +46,11 @@ def test_spec_example_presets_use_palace_courtyard():
 
 def test_prompts_have_no_gendered_words():
     """의상은 성별과 무관하게 고르므로 프롬프트가 성별을 단정하지 않는다."""
+    from app.services.preset_registry import list_styles
+
     gendered = {"man", "woman", "he", "she", "him", "her", "his", "hers"}
-    for preset_id in list_presets():
-        preset = get_preset(preset_id)
+    for preset_id, style_id in itertools.product(list_presets(), list_styles()):
+        preset = get_preset(preset_id, style_id=style_id)
         for prompt in (preset.prompt, preset.costume_prompt, preset.scene_prompt):
             words = set(prompt.lower().replace(".", " ").replace(",", " ")
                         .replace(":", " ").split())
@@ -335,3 +338,44 @@ def test_generation_timeout(monkeypatch):
         assert final.result_bytes is None
     finally:
         worker.stop()
+
+
+# ------------------------------------------------------------------ 화풍
+
+def test_styles_registered_and_default_is_photoreal():
+    from app.schemas import GenerationRequest
+    from app.services.preset_registry import DEFAULT_STYLE_ID, list_styles
+
+    assert list_styles() == ["PHOTOREAL_V1", "KOREAN_INK_COLOR_V1", "KOREAN_2D_ANIMATION_V1"]
+    assert DEFAULT_STYLE_ID == "PHOTOREAL_V1"
+    # API 스키마의 기본값(리터럴)은 레지스트리 기본값과 같아야 한다.
+    assert GenerationRequest.model_fields["style_id"].default == DEFAULT_STYLE_ID
+    assert get_preset("JOSEON_MALE_001").style_id == DEFAULT_STYLE_ID
+
+
+def test_unknown_style_rejected():
+    from app.services.preset_registry import UnknownStyleError
+
+    with pytest.raises(UnknownStyleError):
+        get_preset("JOSEON_MALE_001", style_id="OIL_PAINTING")
+
+
+@pytest.mark.parametrize("preset_id",
+                         ["JOSEON_MALE_001", "DOL_MALE", "CHORYE_FEMALE", "HWANGAP_MALE"])
+def test_style_clause_sits_before_face_sentence(preset_id):
+    """화풍 문단은 얼굴 고정 문장 앞에 들어가고, 얼굴 문장은 여전히 맨 뒤다."""
+    from app.services.preset_registry import STYLES
+
+    photo = get_preset(preset_id, style_id="PHOTOREAL_V1")
+    ink = get_preset(preset_id, style_id="KOREAN_INK_COLOR_V1")
+    for preset in (photo, ink):
+        clause = STYLES[preset.style_id].clause
+        for text in (preset.prompt, preset.scene_prompt):
+            assert text.count(clause) == 1
+            assert text.index(clause) < text.index("the person in image 2")
+        assert preset.prompt.rstrip().endswith("instantly.")
+    assert "This is a photograph of" in photo.prompt
+    assert "This is a picture of" in ink.prompt and "a photograph of" not in ink.prompt
+    # 화풍은 본문 프롬프트 ID를 바꾸지 않고, 1단계(의상) 프롬프트는 화풍을 타지 않는다.
+    assert ink.prompt_id == photo.prompt_id
+    assert ink.costume_prompt == photo.costume_prompt

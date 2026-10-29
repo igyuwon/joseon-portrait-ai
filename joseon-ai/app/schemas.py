@@ -51,6 +51,7 @@ class ReasonCode(str, Enum):
     UNSAFE_OUTPUT = "UNSAFE_OUTPUT"
     # 운영
     UNKNOWN_PRESET = "UNKNOWN_PRESET"
+    UNKNOWN_STYLE = "UNKNOWN_STYLE"
     QUEUE_FULL = "QUEUE_FULL"
     QUEUE_TIMEOUT = "QUEUE_TIMEOUT"
     GENERATION_TIMEOUT = "GENERATION_TIMEOUT"
@@ -91,6 +92,9 @@ class GenerationRequest(BaseModel):
 
     preset_id: str = Field(min_length=1, max_length=64)
     face_image: ImagePayload
+    # 화풍. 생략하면 사진(PHOTOREAL_V1). 값은 preset_registry.STYLES의 승인 목록뿐이며
+    # 기본값은 preset_registry.DEFAULT_STYLE_ID와 같아야 한다(테스트로 묶어 둔다).
+    style_id: str = Field(default="PHOTOREAL_V1", min_length=1, max_length=64)
 
     model_config = {"extra": "forbid"}   # 자유 프롬프트 등 임의 필드 주입 차단
 

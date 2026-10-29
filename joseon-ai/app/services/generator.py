@@ -97,7 +97,7 @@ class StubGenerator:
         return GenerationOutput(
             image=canvas,
             meta={"generator": "stub", "preset_id": preset.preset_id,
-                  "prompt_id": preset.prompt_id},
+                  "prompt_id": preset.prompt_id, "style_id": preset.style_id},
         )
 
 
@@ -218,6 +218,7 @@ class DiffusionGenerator:
             image=final,
             meta={"generator": "diffusion", "model": pipeline.MODEL_ID,
                   "preset_id": preset.preset_id, "prompt_id": preset.prompt_id,
+                  "style_id": preset.style_id,
                   "steps": str(self.steps), "seed": str(self.seed),
                   "mode": self.mode, "face_crop": str(cropped),
                   "stage0": str(stage0)},

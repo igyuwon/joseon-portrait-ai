@@ -41,12 +41,14 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 | 필드 | 타입 | 필수 | 값 |
 |---|---|---|---|
 | `preset_id` | string | O | 아래 프리셋 목록 중 하나 |
+| `style_id` | string | — | 화풍. 아래 화풍 목록 중 하나. 생략하면 `PHOTOREAL_V1` |
 | `face_image.mime_type` | string | O | `image/jpeg` / `image/png` |
 | `face_image.data_base64` | string | O | 접두사 없는 Base64 |
 
 ```json
 {
   "preset_id": "JOSEON_MALE_001",
+  "style_id": "PHOTOREAL_V1",
   "face_image": {
     "mime_type": "image/jpeg",
     "data_base64": "<실제 이미지의 Base64로 대체>"
@@ -64,10 +66,26 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 | `JOSEON_FEMALE_002` | 붉은 포 + 가체·떨잠 | 궁궐 정문 |
 | `JOSEON_FEMALE_003` | 붉은 포 + 가체·떨잠 | 정전 내부 어좌 앞 |
 | `JOSEON_FEMALE_004` | 붉은 포 + 가체·떨잠 | 기와집 골목 |
+| `DOL_MALE` | 남아 돌복 + 복건 | 돌잔치(돌상·병풍). 관람객을 돌을 맞은 아기로 그린다 |
+| `DOL_FEMALE` | 여아 돌복 + 굴레 | 돌잔치(돌상·병풍). 관람객을 돌을 맞은 아기로 그린다 |
+| `CHORYE_MALE` | 신랑 사모관대 | 초례청(초례상·병풍) |
+| `CHORYE_FEMALE` | 신부 활옷·화관 | 초례청(초례상·병풍) |
+| `HWANGAP_MALE` | 환갑 남성 도포 + 사모 | 환갑잔치(고임상·병풍). 관람객을 60세 모습으로 그린다 |
+| `HWANGAP_FEMALE` | 환갑 여성 원삼 + 족두리 | 환갑잔치(고임상·병풍). 관람객을 60세 모습으로 그린다 |
 
 MALE/FEMALE은 의상 계열 이름이며 관람객 성별 제한이 아니다. 누구나 어느 프리셋이든
 고를 수 있다. 의상·배경 이미지와 프롬프트는 `preset_id`로 서버가 결정한다.
-등록되지 않은 `preset_id`는 404 `UNKNOWN_PRESET`, 필수 필드 누락·`prompt` 등
+
+| `style_id` | 화풍 |
+|---|---|
+| `PHOTOREAL_V1` | 사진(기본값). 스튜디오 인물 사진 |
+| `KOREAN_INK_COLOR_V1` | 한지 위 수묵담채화 |
+| `KOREAN_2D_ANIMATION_V1` | 손으로 그린 2D 애니메이션 |
+
+화풍은 장면 전체(얼굴·의상·배경)에 같은 양식으로 적용된다. 어느 프리셋에나 어느 화풍이든
+조합할 수 있다.
+등록되지 않은 `preset_id`는 404 `UNKNOWN_PRESET`, 등록되지 않은 `style_id`는 404
+`UNKNOWN_STYLE`, 필수 필드 누락·`prompt` 등
 허용하지 않는 필드는 422로 거절한다. 본문은 Base64를 포함해 기본 12 MiB 이하여야 한다. 입력 사진의 짧은 변은
 기본 480px 이상이어야 하며 얼굴 수·크기·흐림·포즈 검사도 통과해야 한다.
 
@@ -175,7 +193,7 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}` 또는 `CANCEL_REQUESTED`를
 |---|---|
 | 400 | 잘못된 Content-Length |
 | 401 | 인증키 누락·불일치 (`JOSEON_API_KEYS`를 설정한 경우만) |
-| 404 | `UNKNOWN_PRESET`(생성) 또는 `job not found`(조회·취소) |
+| 404 | `UNKNOWN_PRESET`·`UNKNOWN_STYLE`(생성) 또는 `job not found`(조회·취소) |
 | 409 | 이미 종료된 작업 취소 |
 | 413 | 본문 크기 초과 |
 | 422 | 필수 필드 누락, 잘못된 Base64, 허용하지 않는 필드 |

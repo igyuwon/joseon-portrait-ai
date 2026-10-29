@@ -94,8 +94,11 @@ def client():
 
 
 def make_request(face_png: bytes, preset_id: str = "JOSEON_MALE_001",
-                 mime: str = "image/png") -> dict:
-    return {
+                 mime: str = "image/png", style_id: str | None = None) -> dict:
+    body = {
         "preset_id": preset_id,
         "face_image": {"mime_type": mime, "data_base64": b64(face_png)},
     }
+    if style_id is not None:   # 생략하면 서버 기본 화풍(PHOTOREAL_V1)
+        body["style_id"] = style_id
+    return body

@@ -28,7 +28,7 @@ from ..schemas import (ApiError, CancelAccepted, GenerationAccepted, GenerationR
                        ReasonCode)
 from ..security import require_api_key
 from ..services import input_quality
-from ..services.preset_registry import UnknownPresetError, get_preset
+from ..services.preset_registry import UnknownPresetError, UnknownStyleError, get_preset
 
 router = APIRouter()
 
@@ -60,7 +60,7 @@ def _require_ready(request: Request) -> None:
                  200: {"model": GenerationAccepted, "description": "입력 품질 거절 (INPUT_REJECTED)"},
                  400: {"model": ApiError, "description": "잘못된 Content-Length"},
                  401: {"model": ApiError, "description": "인증 실패"},
-                 404: {"model": ApiError, "description": "UNKNOWN_PRESET"},
+                 404: {"model": ApiError, "description": "UNKNOWN_PRESET / UNKNOWN_STYLE"},
                  413: {"model": ApiError, "description": "요청 본문 크기 초과"},
                  429: {"model": ApiError, "description": "QUEUE_FULL"},
                  503: {"model": ApiError, "description": "MODEL_LOADING (기동 직후 모델 적재 중)"},
@@ -73,12 +73,15 @@ def create_generation(payload: GenerationRequest, request: Request,
     settings = get_settings()
     store = _store(request)
 
-    # 승인된 preset_id만 허용한다(§11 완료 정의 1번).
+    # 승인된 preset_id·style_id만 허용한다(§11 완료 정의 1번).
     try:
-        preset = get_preset(payload.preset_id)
+        preset = get_preset(payload.preset_id, style_id=payload.style_id)
     except UnknownPresetError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail=ReasonCode.UNKNOWN_PRESET.value) from None
+    except UnknownStyleError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail=ReasonCode.UNKNOWN_STYLE.value) from None
 
     data = payload.face_image.decode()
     if len(data) > settings.security.max_request_bytes:
@@ -93,15 +96,15 @@ def create_generation(payload: GenerationRequest, request: Request,
 
     if decoded is None:
         job = store.record_rejected_input(
-            preset_id=preset.preset_id, input_quality=report)
+            preset_id=preset.preset_id, style_id=preset.style_id, input_quality=report)
         response.status_code = status.HTTP_200_OK
         return GenerationAccepted(job_id=job.job_id, status=job.status,
                                   reason_code=job.reason_code)
 
     try:
         job = store.enqueue(
-            preset_id=preset.preset_id, face_image=decoded.image, face_box=decoded.face_box,
-            input_quality=report)
+            preset_id=preset.preset_id, style_id=preset.style_id, face_image=decoded.image,
+            face_box=decoded.face_box, input_quality=report)
     except QueueFullError:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                             detail=ReasonCode.QUEUE_FULL.value) from None

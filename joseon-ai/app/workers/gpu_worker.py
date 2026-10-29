@@ -122,7 +122,7 @@ class GpuWorker:
                                reason_code=ReasonCode.GENERATION_ERROR)
             return
 
-        preset = get_preset(job.preset_id)
+        preset = get_preset(job.preset_id, style_id=job.style_id)
 
         # face_box를 함께 넘긴다. generator가 얼굴 중심 크롭에 쓰며, 입력
         # 검사에서 이미 구한 값이라 검출을 다시 하지 않는다.

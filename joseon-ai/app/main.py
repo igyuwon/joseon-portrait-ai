@@ -88,7 +88,7 @@ def create_app() -> FastAPI:
         title="조선시대의 나의 모습 — 이미지 합성 AI",
         version="0.1.0",
         description=(
-            "얼굴 사진 1장 + 승인된 preset_id로 조선시대 인물 합성 이미지를 생성하는 "
+            "얼굴 사진 1장 + 승인된 preset_id(+ 선택 style_id)로 조선시대 인물 합성 이미지를 생성하는 "
             "비동기 작업 API. POST로 접수한 job_id를 GET으로 조회합니다. "
             "기본 구도는 근거리이며 결과 PNG는 기본적으로 한 번만 반환합니다."
         ),

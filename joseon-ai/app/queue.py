@@ -35,6 +35,7 @@ from dataclasses import dataclass, field, replace
 from PIL import Image
 
 from .schemas import JobStatus, OutputQualityReport, QualityReport, ReasonCode
+from .services.preset_registry import DEFAULT_STYLE_ID
 
 
 class QueueFullError(RuntimeError):
@@ -53,6 +54,7 @@ class JobNotCancellableError(RuntimeError):
 class Job:
     job_id: str
     preset_id: str
+    style_id: str = DEFAULT_STYLE_ID
     status: JobStatus = JobStatus.QUEUED
     reason_code: ReasonCode | None = None
     input_quality: QualityReport | None = None
@@ -93,12 +95,13 @@ class JobStore:
 
     def enqueue(self, *, preset_id: str, face_image: Image.Image,
                 face_box: tuple[int, int, int, int],
-                input_quality: QualityReport) -> Job:
+                input_quality: QualityReport,
+                style_id: str = DEFAULT_STYLE_ID) -> Job:
         with self._lock:
             if len(self._pending) >= self._max_queue_size:
                 raise QueueFullError
             job = Job(job_id=f"job_{uuid.uuid4().hex[:12]}", preset_id=preset_id,
-                      face_image=face_image, face_box=face_box,
+                      style_id=style_id, face_image=face_image, face_box=face_box,
                       input_quality=input_quality)
             self._jobs[job.job_id] = job
             self._pending.append(job.job_id)
@@ -106,11 +109,12 @@ class JobStore:
             return job
 
     def record_rejected_input(self, *, preset_id: str,
-                              input_quality: QualityReport) -> Job:
+                              input_quality: QualityReport,
+                              style_id: str = DEFAULT_STYLE_ID) -> Job:
         """입력 미달 작업. 큐에 넣지 않으므로 GPU를 전혀 쓰지 않는다(§3.1)."""
         with self._lock:
             job = Job(job_id=f"job_{uuid.uuid4().hex[:12]}", preset_id=preset_id,
-                      status=JobStatus.INPUT_REJECTED,
+                      style_id=style_id, status=JobStatus.INPUT_REJECTED,
                       reason_code=input_quality.reason_code,
                       input_quality=input_quality,
                       finished_at=time.monotonic())

@@ -11,7 +11,7 @@ preset_id 하나가 의상 × 배경 조합 하나다(가이드 §2.4 "여러 �
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
@@ -284,6 +284,77 @@ _BACKGROUNDS: dict[BackgroundId, _BackgroundSpec] = {
 _PROMPT_ID = "JOSEON_ROYAL_PORTRAIT_V3"
 
 
+# 화풍(style_id). 2026-10-29 사용자가 준 화풍 프롬프트 3종을 옮긴 것이다. 원문은 환갑 남성
+# 프리셋 한 장을 기준으로 쓰여 있어서, 프리셋마다 달라야 하는 문구(60세·자주색 포·고임상)는
+# 뺐다 — 그 부분은 각 프리셋의 본문 프롬프트와 {placement}가 이미 맡는다. 원문의 INPUTS·SCENE
+# LOCK 단락도 같은 이유로 넣지 않았다.
+#
+# 결합 방식: 본문 프롬프트의 "This is a photograph of …" 문장 앞에 화풍 문단을 끼운다. 그래야
+# 얼굴 고정 문장이 여전히 맨 뒤에 온다(뒤 문장이 세다). 사진이 아닌 화풍에서는 그 문장의
+# "photograph"를 "picture"로 바꿔 화풍 지시와 모순되지 않게 한다. 1단계(의상 입히기) 프롬프트는
+# 화풍을 타지 않는다 — 배경 없는 중간 산출물이고 2단계에서 화풍을 입힌다.
+#
+# 주의: 화풍 문단은 본문보다 길어서 얼굴 닮음을 끌어내릴 수 있다(위 V2 주석: 조명·그림자 지시를
+# 넣으면 얼굴이 덜 닮는다). L40S 실험(2026-10-29)에서도 장면 전체를 그림으로 바꾸면 얼굴이
+# 일반 얼굴로 바뀌었다. 문안은 실험 결과에 따라 여기서만 고치면 된다. clause를 빈 문자열로
+# 두면 본문 프롬프트 그대로다.
+_STYLE_MARKER = "This is a photograph of"
+
+
+@dataclass(frozen=True)
+class _StyleSpec:
+    clause: str
+    photographic: bool = False   # False면 "photograph" → "picture"
+
+
+DEFAULT_STYLE_ID = "PHOTOREAL_V1"
+
+STYLES: dict[str, _StyleSpec] = {
+    "PHOTOREAL_V1": _StyleSpec(photographic=True, clause=(
+        "Photorealistic professional studio photography. Lifelike skin pores and fine "
+        "wrinkles, silk sheen and embroidery threads with believable fabric behavior, natural "
+        "cast shadows and consistent warm indoor light. Front-facing normal-lens perspective, "
+        "balanced exposure and realistic depth, detailed props and wooden textures. Preserve "
+        "background photographic realism; do not repaint or redesign any object. No "
+        "illustration, brushwork, cel shading, CGI, overly smooth plastic skin, or caricature.")),
+    "KOREAN_INK_COLOR_V1": _StyleSpec(clause=(
+        "Convert the ENTIRE finished scene into a unified traditional Korean ink-and-color "
+        "painting (sumuk-damchae) on lightly textured hanji paper. Fine hand-controlled "
+        "charcoal-ink contour lines, subtle variation in ink pressure, gentle matte washes, "
+        "restrained layered mineral pigments and small handmade brush irregularities. Stable "
+        "style palette: deep indigo, muted jade, faded vermilion, warm ochre, ivory and "
+        "charcoal, while retaining the original costume colors and the recognizable colors of "
+        "the scene. Natural facial anatomy, simplified but identifiable features, no "
+        "idealization. Same brush density, outline thickness, paper grain and muted pigment "
+        "saturation on FACE, CLOTHES, PROPS, FURNITURE and BACKGROUND. Keep the figure, "
+        "furniture and props geometrically consistent with image 1. No photography, no anime, "
+        "no glossy digital gradients, no random watercolor splatters, no 3D or mixed media.")),
+    "KOREAN_2D_ANIMATION_V1": _StyleSpec(clause=(
+        "Render the ENTIRE finished scene in a unified high-quality hand-drawn 2D historical "
+        "animation style. Clean smooth dark-brown/charcoal contour lines of consistent "
+        "fine-to-medium width, restrained 2-3 tone cel shading, simple planar shadows, matte "
+        "flat color fills, warm soft highlights and detailed but controlled textile patterns. "
+        "Stable style palette: deep navy, warm wood brown, cream ivory, muted jade, soft "
+        "vermilion and antique gold; retain the source garment colors and the bright colors of "
+        "the scene. Respect the person's natural facial proportions; gentle natural expression, "
+        "no enlarged eyes. Apply identical line quality and shading logic to FACE, CLOTHES, "
+        "PROPS, FURNITURE and BACKGROUND. Keep the exact source camera angle and scene "
+        "geometry. No photorealistic skin, no painterly watercolor, no 3D CGI, no chibi, no "
+        "oversized eyes, no style mixing.")),
+}
+
+# 화풍 문단을 끼울 자리가 모든 본문·2단계 프롬프트에 정확히 하나 있어야 한다. 기동 때 잡는다.
+for _pid, _text in [*PROMPTS.items(), *STAGE2_PROMPTS.items()]:
+    assert _text.count(_STYLE_MARKER) == 1, f"{_pid}: '{_STYLE_MARKER}' 문장이 1개여야 한다"
+
+
+def _apply_style(text: str, style_id: str) -> str:
+    style = STYLES[style_id]
+    marker = _STYLE_MARKER if style.photographic else "This is a picture of"
+    prefix = f"{style.clause} " if style.clause else ""
+    return text.replace(_STYLE_MARKER, prefix + marker)
+
+
 @dataclass(frozen=True)
 class Preset:
     preset_id: str
@@ -292,6 +363,7 @@ class Preset:
     costume_path: Path
     background_path: Path
     prompt_id: str
+    style_id: str = DEFAULT_STYLE_ID
 
     @property
     def _placement(self) -> str:
@@ -299,13 +371,15 @@ class Preset:
 
     @property
     def prompt(self) -> str:
-        """승인된 전체 장면 프롬프트(가이드 §5)."""
-        return PROMPTS[self.prompt_id].format(placement=self._placement)
+        """승인된 전체 장면 프롬프트(가이드 §5)에 화풍 문단을 끼운 것."""
+        return _apply_style(PROMPTS[self.prompt_id].format(placement=self._placement),
+                            self.style_id)
 
     @property
     def scene_prompt(self) -> str:
-        """2단계(배경에 넣기)용 프롬프트."""
-        return STAGE2_PROMPTS[self.prompt_id].format(placement=self._placement)
+        """2단계(배경에 넣기)용 프롬프트. 화풍은 여기서 입힌다."""
+        return _apply_style(STAGE2_PROMPTS[self.prompt_id].format(placement=self._placement),
+                            self.style_id)
 
     @property
     def costume_prompt(self) -> str:
@@ -316,6 +390,10 @@ class Preset:
 
 class UnknownPresetError(LookupError):
     """승인 목록에 없는 preset_id."""
+
+
+class UnknownStyleError(LookupError):
+    """승인 목록에 없는 style_id."""
 
 
 # 승인된 preset_id. API 명세서 v0.1의 예시 ID가 _001(궁궐 앞마당)이고, 같은 규칙으로
@@ -355,15 +433,22 @@ def _registry() -> dict[str, Preset]:
     }
 
 
-def get_preset(preset_id: str) -> Preset:
+def get_preset(preset_id: str, style_id: str = DEFAULT_STYLE_ID) -> Preset:
     try:
-        return _registry()[preset_id]
+        base = _registry()[preset_id]
     except KeyError as exc:
         raise UnknownPresetError(preset_id) from exc
+    if style_id not in STYLES:
+        raise UnknownStyleError(style_id)
+    return base if style_id == base.style_id else replace(base, style_id=style_id)
 
 
 def list_presets() -> list[str]:
     return sorted(_registry())
+
+
+def list_styles() -> list[str]:
+    return list(STYLES)
 
 
 def verify_assets() -> list[str]:
