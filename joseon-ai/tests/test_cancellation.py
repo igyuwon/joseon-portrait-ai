@@ -16,7 +16,7 @@ def _store(**kwargs) -> JobStore:
 
 def _enqueue(store: JobStore):
     return store.enqueue(background_id="PALACE_COURTYARD", costume_id="NAVY_ROBE_GAT",
-                         style_id="PHOTOREAL_V1",
+                         style_id="REALISTIC",
                          face_image=Image.new("RGB", (64, 64)),
                          face_box=(0, 0, 32, 32),
                          input_quality=QualityReport(passed=True))

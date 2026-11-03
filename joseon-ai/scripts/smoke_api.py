@@ -23,8 +23,8 @@ def main() -> int:
                         help="background_id (명세 v0.4 표 1-8)")
     parser.add_argument("--costume", default="NAVY_ROBE_GAT",
                         help="costume_id (명세 v0.4 표 1-9)")
-    parser.add_argument("--style", default="PHOTOREAL_V1",
-                        help="style_id (명세 v0.4 표 1-10)")
+    parser.add_argument("--style", default="REALISTIC",
+                        help="style_id (명세 v0.4 표 1-10: REALISTIC·ORIENTAL_PAINTING·ANIMATION)")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--poll-sec", type=float, default=2.0)
     parser.add_argument("--timeout-sec", type=float, default=600.0)

@@ -298,6 +298,11 @@ _PROMPT_ID = "JOSEON_ROYAL_PORTRAIT_V3"
 # 넣으면 얼굴이 덜 닮는다). L40S 실험(2026-10-29)에서도 장면 전체를 그림으로 바꾸면 얼굴이
 # 일반 얼굴로 바뀌었다. 문안은 실험 결과에 따라 여기서만 고치면 된다. clause를 빈 문자열로
 # 두면 본문 프롬프트 그대로다.
+#
+# ID 이름은 API 명세서 v0.4 표 1-10을 그대로 쓴다(REALISTIC·ORIENTAL_PAINTING·ANIMATION).
+# 명세가 "ID 값은 지금 정한 대로 유지한다"고 백엔드에 약속했으므로 여기서 이름을 바꾸면 안 된다.
+# (2026-11-03: 임시 이름 PHOTOREAL_V1·KOREAN_INK_COLOR_V1·KOREAN_2D_ANIMATION_V1로 올라가
+# 백엔드 접수가 전부 404 UNKNOWN_STYLE로 실패한 일이 있었다.)
 _STYLE_MARKER = "This is a photograph of"
 
 
@@ -307,17 +312,17 @@ class _StyleSpec:
     photographic: bool = False   # False면 "photograph" → "picture"
 
 
-DEFAULT_STYLE_ID = "PHOTOREAL_V1"
+DEFAULT_STYLE_ID = "REALISTIC"
 
 STYLES: dict[str, _StyleSpec] = {
-    "PHOTOREAL_V1": _StyleSpec(photographic=True, clause=(
+    "REALISTIC": _StyleSpec(photographic=True, clause=(
         "Photorealistic professional studio photography. Lifelike skin pores and fine "
         "wrinkles, silk sheen and embroidery threads with believable fabric behavior, natural "
         "cast shadows and consistent warm indoor light. Front-facing normal-lens perspective, "
         "balanced exposure and realistic depth, detailed props and wooden textures. Preserve "
         "background photographic realism; do not repaint or redesign any object. No "
         "illustration, brushwork, cel shading, CGI, overly smooth plastic skin, or caricature.")),
-    "KOREAN_INK_COLOR_V1": _StyleSpec(clause=(
+    "ORIENTAL_PAINTING": _StyleSpec(clause=(
         "Convert the ENTIRE finished scene into a unified traditional Korean ink-and-color "
         "painting (sumuk-damchae) on lightly textured hanji paper. Fine hand-controlled "
         "charcoal-ink contour lines, subtle variation in ink pressure, gentle matte washes, "
@@ -329,7 +334,7 @@ STYLES: dict[str, _StyleSpec] = {
         "saturation on FACE, CLOTHES, PROPS, FURNITURE and BACKGROUND. Keep the figure, "
         "furniture and props geometrically consistent with image 1. No photography, no anime, "
         "no glossy digital gradients, no random watercolor splatters, no 3D or mixed media.")),
-    "KOREAN_2D_ANIMATION_V1": _StyleSpec(clause=(
+    "ANIMATION": _StyleSpec(clause=(
         "Render the ENTIRE finished scene in a unified high-quality hand-drawn 2D historical "
         "animation style. Clean smooth dark-brown/charcoal contour lines of consistent "
         "fine-to-medium width, restrained 2-3 tone cel shading, simple planar shadows, matte "
@@ -342,6 +347,14 @@ STYLES: dict[str, _StyleSpec] = {
         "geometry. No photorealistic skin, no painterly watercolor, no 3D CGI, no chibi, no "
         "oversized eyes, no style mixing.")),
 }
+
+# 명세 v0.4 표 1-10에서 "준비 중"으로 적힌 화풍을 API에서 404 UNKNOWN_STYLE로 막는 집합
+# (명세 1.5절 "준비 중인 화풍 포함"). 2026-11-03 결정: 서비스 연동 개발이 먼저라 세 화풍을
+# 모두 열어 둔다(비어 있음). 동양화·애니메이션은 얼굴 닮음을 계속 고도화 중이라 결과가 바뀔 수
+# 있다. 다시 막으려면 여기에 ID를 넣는다. 실험 스크립트·테스트는 resolve(..., allow_pending=True)
+# 또는 get_preset()으로 막힌 화풍도 쓸 수 있다.
+PENDING_STYLE_IDS: frozenset[str] = frozenset()
+assert PENDING_STYLE_IDS <= STYLES.keys() and DEFAULT_STYLE_ID not in PENDING_STYLE_IDS
 
 # 화풍 문단을 끼울 자리가 모든 본문·2단계 프롬프트에 정확히 하나 있어야 한다. 기동 때 잡는다.
 for _pid, _text in [*PROMPTS.items(), *STAGE2_PROMPTS.items()]:
@@ -418,11 +431,14 @@ _COSTUME_PROMPTS: dict[CostumeId, str] = {
 }
 
 
-def resolve(background_id: str, costume_id: str, style_id: str) -> Preset:
+def resolve(background_id: str, costume_id: str, style_id: str, *,
+            allow_pending: bool = False) -> Preset:
     """API 명세서 v0.4 IMG-001의 세 ID를 Preset으로 푼다.
 
     검사 순서는 명세 1.5절대로 background → costume → style이며, 처음 틀린 것 하나만
-    예외로 올린다. 세 값은 독립이라 어떤 조합이든 유효하다(명세 2.2절).
+    예외로 올린다. 세 값은 독립이라 어떤 조합이든 유효하다(명세 2.2절). 준비 중 화풍
+    (PENDING_STYLE_IDS)은 API 경로에서는 거절하고, allow_pending=True(스크립트·테스트)일
+    때만 푼다.
     """
     try:
         background = BackgroundId(background_id)
@@ -432,7 +448,7 @@ def resolve(background_id: str, costume_id: str, style_id: str) -> Preset:
         costume = CostumeId(costume_id)
     except ValueError:
         raise UnknownCostumeError(costume_id) from None
-    if style_id not in STYLES:
+    if style_id not in STYLES or (style_id in PENDING_STYLE_IDS and not allow_pending):
         raise UnknownStyleError(style_id)
 
     assets = get_settings().assets_dir
@@ -466,13 +482,17 @@ LEGACY_PRESETS: dict[str, tuple[BackgroundId, CostumeId]] = {
 }
 
 
-def get_preset(preset_id: str, style_id: str = DEFAULT_STYLE_ID) -> Preset:
-    """구 preset_id 별칭으로 조합을 고른다. 스크립트·테스트 전용이며 API 경로는 resolve()."""
+def get_preset(preset_id: str, style_id: str = DEFAULT_STYLE_ID, *,
+               allow_pending: bool = True) -> Preset:
+    """구 preset_id 별칭으로 조합을 고른다. 스크립트·테스트 전용이며 API 경로는 resolve().
+
+    스크립트 전용이라 준비 중 화풍도 기본으로 허용한다(실험용).
+    """
     try:
         background, costume = LEGACY_PRESETS[preset_id]
     except KeyError as exc:
         raise UnknownPresetError(preset_id) from exc
-    return resolve(background.value, costume.value, style_id)
+    return resolve(background.value, costume.value, style_id, allow_pending=allow_pending)
 
 
 def list_presets() -> list[str]:
@@ -489,7 +509,13 @@ def list_costumes() -> list[str]:
 
 
 def list_styles() -> list[str]:
+    """정의된 화풍 전부(준비 중 포함). 스크립트의 --style 선택지."""
     return list(STYLES)
+
+
+def list_registered_styles() -> list[str]:
+    """API가 받는 화풍만(명세 v0.4 표 1-10의 '제공 중')."""
+    return [s for s in STYLES if s not in PENDING_STYLE_IDS]
 
 
 def verify_assets() -> list[str]:

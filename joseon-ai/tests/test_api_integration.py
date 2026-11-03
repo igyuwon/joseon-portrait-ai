@@ -19,7 +19,7 @@ from conftest import make_request
 
 def enqueue(store):
     return store.enqueue(
-        background_id="PALACE_COURTYARD", costume_id="NAVY_ROBE_GAT", style_id="PHOTOREAL_V1",
+        background_id="PALACE_COURTYARD", costume_id="NAVY_ROBE_GAT", style_id="REALISTIC",
         face_image=Image.new("RGB", (64, 64)),
         face_box=(0, 0, 32, 32), input_quality=QualityReport(passed=True))
 

@@ -90,7 +90,7 @@ def client():
 
 
 def make_request(face_png: bytes, background_id: str = "PALACE_COURTYARD",
-                 costume_id: str = "NAVY_ROBE_GAT", style_id: str = "PHOTOREAL_V1",
+                 costume_id: str = "NAVY_ROBE_GAT", style_id: str = "REALISTIC",
                  mime: str = "image/png") -> dict:
     """API 명세서 v0.4 IMG-001 요청 본문. 세 ID는 모두 필수다."""
     return {

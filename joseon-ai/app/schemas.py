@@ -90,7 +90,8 @@ class GenerationRequest(BaseModel):
     사용자 사진 1장과 배경·의상·화풍 ID 세 개를 받는다. 관람객 자유 프롬프트 필드는
     두지 않는다. 의상·배경 이미지와 프롬프트는 전부 서버 내부의 승인된 ID로만
     선택된다(§2.1 '중요', §11 완료 정의 첫 항목). 유효값은 preset_registry의
-    BackgroundId·CostumeId·STYLES뿐이며, 목록 밖의 값은 404로 거절한다(routes).
+    BackgroundId·CostumeId·STYLES(준비 중 화풍 PENDING_STYLE_IDS 제외)뿐이며, 목록 밖의
+    값은 404로 거절한다(routes).
     v0.3까지의 preset_id는 받지 않는다(extra="forbid" → 422).
     """
 

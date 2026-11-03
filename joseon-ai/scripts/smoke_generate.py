@@ -5,7 +5,7 @@ API를 거치지 않고 generator만 직접 호출해 GPU 경로를 확인한다
 
     CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
         --face tests/fixtures/selfie.jpg --background PALACE_COURTYARD \
-        --costume NAVY_ROBE_GAT --style PHOTOREAL_V1 --out /tmp/out.png
+        --costume NAVY_ROBE_GAT --style REALISTIC --out /tmp/out.png
 
 --preset 으로 구 preset_id 별칭(JOSEON_MALE_001 등)을 써도 된다(배경·의상 인자를 대신한다).
 
@@ -31,7 +31,8 @@ def main() -> int:
     parser.add_argument("--face", required=True)
     parser.add_argument("--background", default="PALACE_COURTYARD", choices=list_backgrounds())
     parser.add_argument("--costume", default="NAVY_ROBE_GAT", choices=list_costumes())
-    parser.add_argument("--style", default="PHOTOREAL_V1", choices=list_styles())
+    parser.add_argument("--style", default="REALISTIC", choices=list_styles(),
+                        help="PENDING_STYLE_IDS로 막힌 화풍도 실험용으로 허용")
     parser.add_argument("--preset", default=None, choices=list_presets(),
                         help="구 preset_id 별칭. 주면 --background/--costume 대신 쓴다")
     parser.add_argument("--out", required=True)
@@ -41,7 +42,7 @@ def main() -> int:
     args = parser.parse_args()
 
     preset = (get_preset(args.preset, style_id=args.style) if args.preset
-              else resolve(args.background, args.costume, args.style))
+              else resolve(args.background, args.costume, args.style, allow_pending=True))
     face = Image.open(args.face).convert("RGB")
 
     if args.debug_dir:

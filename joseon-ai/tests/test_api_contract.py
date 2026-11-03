@@ -216,11 +216,11 @@ def test_style_is_recorded(client, selfie_bytes):
     store = client.app.state.job_store
     accepted = client.post("/api/v1/generations",
                            json=make_request(selfie_bytes, mime="image/jpeg")).json()
-    assert store.get(accepted["job_id"]).style_id == "PHOTOREAL_V1"
+    assert store.get(accepted["job_id"]).style_id == "REALISTIC"
     # 첫 작업이 끝난 뒤 다음을 보낸다. 입력 검사(threadpool)와 worker의 출력 검사가 같은
     # OpenCV cascade 객체를 동시에 쓰면 detectMultiScale이 단언 오류를 낸다.
     _wait_terminal(client, accepted["job_id"])
     accepted = client.post("/api/v1/generations",
-                           json=make_request(selfie_bytes, style_id="KOREAN_INK_COLOR_V1",
+                           json=make_request(selfie_bytes, style_id="ORIENTAL_PAINTING",
                                              mime="image/jpeg")).json()
-    assert store.get(accepted["job_id"]).style_id == "KOREAN_INK_COLOR_V1"
+    assert store.get(accepted["job_id"]).style_id == "ORIENTAL_PAINTING"

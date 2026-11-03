@@ -71,6 +71,11 @@ API 명세서 v0.4부터 요청은 `background_id`·`costume_id`·`style_id` 세
 인물 배치 문구는 배경이 정한다. MALE/FEMALE은 의상 계열 이름일 뿐 관람객 성별 제한이
 아니라서, 프롬프트도 성별 표현 없이 "the person / their"로 쓴다.
 
+화풍 ID는 명세서 v0.4 표 1-10의 `REALISTIC`·`ORIENTAL_PAINTING`·`ANIMATION` 그대로다.
+세 화풍 모두 API에서 받는다(2026-11-03). 동양화·애니메이션은 얼굴 닮음을 고도화 중이라
+결과가 바뀔 수 있다. 막아야 할 화풍은 `preset_registry.PENDING_STYLE_IDS`에 넣으면 404
+`UNKNOWN_STYLE`이 되고, 실험 스크립트는 `--style`로 막힌 화풍도 쓸 수 있다.
+
 ### 인증은 꺼 두고 운영한다
 
 API 명세서 v0.1에서 인증을 빼기로 했다. `JOSEON_API_KEYS`를 비워 두면 인증이
@@ -138,7 +143,7 @@ HTTP 코드는 **200**을 쓴다. 입력 미달은 서버 오류가 아니라 �
 ```bash
 CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
   --face tests/fixtures/selfie.jpg --background PALACE_COURTYARD \
-  --costume NAVY_ROBE_GAT --style PHOTOREAL_V1 \
+  --costume NAVY_ROBE_GAT --style REALISTIC \
   --out /tmp/out.png --debug-dir /tmp/debug
 ```
 

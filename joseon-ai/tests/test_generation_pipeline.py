@@ -29,14 +29,14 @@ def test_registered_selections_match_spec_v04():
                                   "DOL", "CHORYE", "HWANGAP"]
     assert list_costumes() == ["NAVY_ROBE_GAT", "RED_ROBE_GACHE", "DOL_MALE", "DOL_FEMALE",
                                "CHORYE_MALE", "CHORYE_FEMALE", "HWANGAP_MALE", "HWANGAP_FEMALE"]
-    assert list_styles() == ["PHOTOREAL_V1", "KOREAN_INK_COLOR_V1", "KOREAN_2D_ANIMATION_V1"]
+    assert list_styles() == ["REALISTIC", "ORIENTAL_PAINTING", "ANIMATION"]
 
 
 def test_every_combination_resolves():
     """배경·의상·화풍은 독립 선택이라 모든 조합이 유효하다(명세 2.2절)."""
     for bg, costume, style in itertools.product(list_backgrounds(), list_costumes(),
                                                 list_styles()):
-        preset = resolve(bg, costume, style)
+        preset = resolve(bg, costume, style, allow_pending=True)
         assert preset.background_id.value == bg and preset.costume_id.value == costume
         assert preset.style_id == style
         assert preset.costume_path.exists() and preset.background_path.exists()
@@ -55,12 +55,12 @@ def test_resolve_checks_background_then_costume_then_style():
 
 def test_costume_selects_prompt():
     """본문 프롬프트는 의상이 정한다(돌복 → 아기, 환갑 → 60세, 초례 → 의례, 그 외 기본)."""
-    assert resolve("DOL", "DOL_MALE", "PHOTOREAL_V1").prompt_id == "JOSEON_DOL_CHILD_V2"
-    assert resolve("HWANGAP", "HWANGAP_FEMALE", "PHOTOREAL_V1").prompt_id == "JOSEON_HWANGAP_V1"
-    assert resolve("CHORYE", "CHORYE_MALE", "PHOTOREAL_V1").prompt_id == "JOSEON_CEREMONY_V1"
-    assert resolve("PALACE_GATE", "NAVY_ROBE_GAT", "PHOTOREAL_V1").prompt_id == "JOSEON_ROYAL_PORTRAIT_V3"
+    assert resolve("DOL", "DOL_MALE", "REALISTIC").prompt_id == "JOSEON_DOL_CHILD_V2"
+    assert resolve("HWANGAP", "HWANGAP_FEMALE", "REALISTIC").prompt_id == "JOSEON_HWANGAP_V1"
+    assert resolve("CHORYE", "CHORYE_MALE", "REALISTIC").prompt_id == "JOSEON_CEREMONY_V1"
+    assert resolve("PALACE_GATE", "NAVY_ROBE_GAT", "REALISTIC").prompt_id == "JOSEON_ROYAL_PORTRAIT_V3"
     # 의례 의상을 궁궐 배경에 입혀도 의상의 프롬프트를 따르고 배치 문구는 배경을 따른다.
-    mixed = resolve("PALACE_COURTYARD", "DOL_FEMALE", "PHOTOREAL_V1")
+    mixed = resolve("PALACE_COURTYARD", "DOL_FEMALE", "REALISTIC")
     assert mixed.prompt_id == "JOSEON_DOL_CHILD_V2" and "stone path" in mixed.prompt
 
 
@@ -157,7 +157,7 @@ def test_preset_assets_are_three_four_portrait():
 # ------------------------------------------------------------------ 생성기
 
 def test_stub_generator_produces_image():
-    preset = resolve("PALACE_COURTYARD", "RED_ROBE_GACHE", "PHOTOREAL_V1")
+    preset = resolve("PALACE_COURTYARD", "RED_ROBE_GACHE", "REALISTIC")
     output = StubGenerator().generate(Image.new("RGB", (200, 260), (220, 180, 160)),
                                       preset)
     assert output.image.size == Image.open(preset.background_path).size
@@ -337,7 +337,7 @@ def test_worker_runs_job_end_to_end():
     try:
         job = store.enqueue(
             background_id="PALACE_COURTYARD", costume_id="NAVY_ROBE_GAT",
-            style_id="PHOTOREAL_V1",
+            style_id="REALISTIC",
             face_image=Image.new("RGB", (300, 400), (210, 180, 160)),
             face_box=(50, 50, 120, 120),
             input_quality=QualityReport(passed=True))
@@ -368,7 +368,7 @@ def test_generation_timeout(monkeypatch):
     try:
         job = store.enqueue(
             background_id="PALACE_COURTYARD", costume_id="NAVY_ROBE_GAT",
-            style_id="PHOTOREAL_V1",
+            style_id="REALISTIC",
             face_image=Image.new("RGB", (300, 400)), face_box=(0, 0, 50, 50),
             input_quality=QualityReport(passed=True))
 
@@ -392,8 +392,8 @@ def test_styles_registered_and_api_requires_style():
     from app.schemas import GenerationRequest
     from app.services.preset_registry import DEFAULT_STYLE_ID
 
-    assert list_styles() == ["PHOTOREAL_V1", "KOREAN_INK_COLOR_V1", "KOREAN_2D_ANIMATION_V1"]
-    assert DEFAULT_STYLE_ID == "PHOTOREAL_V1"
+    assert list_styles() == ["REALISTIC", "ORIENTAL_PAINTING", "ANIMATION"]
+    assert DEFAULT_STYLE_ID == "REALISTIC"
     # 명세 v0.4: 세 ID는 모두 필수. API 스키마에 숨은 기본값이 없어야 한다.
     for name in ("background_id", "costume_id", "style_id"):
         assert GenerationRequest.model_fields[name].is_required(), name
@@ -407,14 +407,31 @@ def test_unknown_style_rejected():
         get_preset("JOSEON_MALE_001", style_id="OIL_PAINTING")
 
 
+def test_all_three_styles_open_and_pending_gate_works(monkeypatch):
+    """2026-11-03 결정: 세 화풍 모두 API에서 받는다. 막는 장치(PENDING_STYLE_IDS)는 살아 있어야 한다."""
+    from app.services import preset_registry as pr
+
+    assert pr.PENDING_STYLE_IDS == frozenset()
+    assert pr.list_registered_styles() == ["REALISTIC", "ORIENTAL_PAINTING", "ANIMATION"]
+    for style in pr.list_styles():
+        assert resolve("PALACE_COURTYARD", "NAVY_ROBE_GAT", style).style_id == style
+    # 다시 막으면 API 경로는 404, allow_pending·get_preset은 통과
+    monkeypatch.setattr(pr, "PENDING_STYLE_IDS", frozenset({"ANIMATION"}))
+    assert pr.list_registered_styles() == ["REALISTIC", "ORIENTAL_PAINTING"]
+    with pytest.raises(pr.UnknownStyleError):
+        resolve("PALACE_COURTYARD", "NAVY_ROBE_GAT", "ANIMATION")
+    assert resolve("PALACE_COURTYARD", "NAVY_ROBE_GAT", "ANIMATION", allow_pending=True).style_id == "ANIMATION"
+    assert get_preset("JOSEON_MALE_001", style_id="ANIMATION").style_id == "ANIMATION"
+
+
 @pytest.mark.parametrize("preset_id",
                          ["JOSEON_MALE_001", "DOL_MALE", "CHORYE_FEMALE", "HWANGAP_MALE"])
 def test_style_clause_sits_before_face_sentence(preset_id):
     """화풍 문단은 얼굴 고정 문장 앞에 들어가고, 얼굴 문장은 여전히 맨 뒤다."""
     from app.services.preset_registry import STYLES
 
-    photo = get_preset(preset_id, style_id="PHOTOREAL_V1")
-    ink = get_preset(preset_id, style_id="KOREAN_INK_COLOR_V1")
+    photo = get_preset(preset_id, style_id="REALISTIC")
+    ink = get_preset(preset_id, style_id="ORIENTAL_PAINTING")
     for preset in (photo, ink):
         clause = STYLES[preset.style_id].clause
         for text in (preset.prompt, preset.scene_prompt):

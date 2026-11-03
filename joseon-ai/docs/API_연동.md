@@ -58,7 +58,7 @@ API 명세서 v0.4 IMG-001. 사용자 사진 1장과 배경·의상·화풍 ID �
   },
   "background_id": "PALACE_COURTYARD",
   "costume_id": "NAVY_ROBE_GAT",
-  "style_id": "PHOTOREAL_V1"
+  "style_id": "REALISTIC"
 }
 ```
 
@@ -88,14 +88,16 @@ MALE/FEMALE은 의상 계열 이름이며 관람객 성별 제한이 아니다. 
 의상이(돌복·환갑·초례·기본), 인물 배치 문구는 배경이 정한다. 의례 배경·의상은 같은
 의례끼리 조합할 때를 기준으로 검수했고, 다른 조합도 접수는 되지만 결과 품질은 검수 전이다.
 
-| `style_id` | 화풍 |
-|---|---|
-| `PHOTOREAL_V1` | 실사. 스튜디오 인물 사진 |
-| `KOREAN_INK_COLOR_V1` | 동양화. 한지 위 수묵담채화 |
-| `KOREAN_2D_ANIMATION_V1` | 애니메이션. 손으로 그린 2D |
+| `style_id` | 화풍 | 상태 |
+|---|---|---|
+| `REALISTIC` | 실사. 스튜디오 인물 사진 | 제공 중(검수 완료) |
+| `ORIENTAL_PAINTING` | 동양화. 한지 위 수묵담채화 | 접수됨. 얼굴 닮음 고도화 중이라 결과가 바뀔 수 있음 |
+| `ANIMATION` | 애니메이션. 손으로 그린 2D | 접수됨. 얼굴 닮음 고도화 중이라 결과가 바뀔 수 있음 |
 
-화풍은 장면 전체(얼굴·의상·배경)에 같은 양식으로 적용된다. 동양화·애니메이션은
-프롬프트만 등록된 상태이고 검수 데이터가 아직 없다. 등록되지 않은 값은 배경 → 의상 →
+화풍 ID는 명세서 v0.4 표 1-10의 값 그대로이며 바꾸지 않는다. 화풍은 장면 전체(얼굴·의상·
+배경)에 같은 양식으로 적용된다. 2026-11-03부터 세 화풍을 모두 접수한다(서비스 연동 개발
+우선). 특정 화풍을 다시 막아야 하면 `PENDING_STYLE_IDS`에 넣으면 404 `UNKNOWN_STYLE`이
+된다. 등록되지 않은 값은 배경 → 의상 →
 화풍 순서로 검사해 처음 틀린 것 하나를 404 `UNKNOWN_BACKGROUND` / `UNKNOWN_COSTUME` /
 `UNKNOWN_STYLE`로 알린다. 필수 필드 누락·`preset_id`·`prompt` 등 허용하지 않는 필드는
 422로 거절한다. 본문은 Base64를 포함해 기본 12 MiB 이하여야 한다. 입력 사진의 짧은 변은
@@ -240,7 +242,7 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}` 또는 `CANCEL_REQUESTED`를
 ../.venv/bin/python scripts/smoke_api.py \
   --base-url http://127.0.0.1:8077 \
   --face tests/fixtures/selfie.jpg --background PALACE_COURTYARD \
-  --costume NAVY_ROBE_GAT --style PHOTOREAL_V1 \
+  --costume NAVY_ROBE_GAT --style REALISTIC \
   --out outputs/review/api_result.png
 ```
 
