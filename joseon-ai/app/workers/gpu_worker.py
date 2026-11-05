@@ -153,6 +153,8 @@ class GpuWorker:
             config=self._settings.output_quality)
 
         if not report.passed:
+            logger.info("출력 거절 job=%s reason=%s metrics=%s", job_id, report.reason_code,
+                        " ".join(f"{k}={v:.3g}" for k, v in (report.metrics or {}).items()))
             # 기본은 이미지를 보관·반환하지 않는다(§4.1 안전 기본안).
             keep = (self._settings.output_quality.return_rejected_image
                     and report.safety_passed)

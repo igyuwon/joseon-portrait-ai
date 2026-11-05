@@ -19,6 +19,8 @@
 """
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from ..config import get_settings
@@ -30,6 +32,13 @@ from ..security import require_api_key
 from ..services import input_quality
 from ..services.preset_registry import (UnknownBackgroundError, UnknownCostumeError,
                                         UnknownStyleError, resolve)
+
+logger = logging.getLogger(__name__)
+
+
+def _fmt_metrics(metrics: dict[str, float] | None) -> str:
+    return " ".join(f"{k}={v:.3g}" for k, v in (metrics or {}).items())
+
 
 router = APIRouter()
 
@@ -104,6 +113,10 @@ def create_generation(payload: GenerationRequest, request: Request,
         job = store.record_rejected_input(
             background_id=preset.background_id.value, costume_id=preset.costume_id.value,
             style_id=preset.style_id, input_quality=report)
+        # 사유별 거절 비율을 나중에 셀 수 있게 한 줄 남긴다(본문·이미지는 남기지 않는다 §8-3).
+        logger.info("입력 거절 job=%s reason=%s metrics=%s client=%s",
+                    job.job_id, job.reason_code, _fmt_metrics(report.metrics),
+                    request.client.host if request.client else "-")
         response.status_code = status.HTTP_200_OK
         return GenerationAccepted(job_id=job.job_id, status=job.status,
                                   reason_code=job.reason_code)

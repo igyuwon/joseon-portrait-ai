@@ -40,9 +40,15 @@ class InputQualityConfig:
     # 얼굴 바운딩박스의 짧은 변이 원본 이미지 짧은 변의 몇 배 이상이어야 하는지.
     min_face_ratio: float = field(
         default_factory=lambda: _env_float("JOSEON_MIN_FACE_RATIO", 0.12))
-    # 얼굴 영역 라플라시안 분산. 낮을수록 흐리다.
+    # 가장 큰 얼굴 폭 대비 이 비율보다 좁은 검출 박스는 얼굴 수에 세지 않는다
+    # (배경 인물·오검출). 2026-11-05 실제 사진에서 오검출은 8~17%, 주인공은 100%.
+    min_secondary_face_ratio: float = field(
+        default_factory=lambda: _env_float("JOSEON_MIN_SECONDARY_FACE_RATIO", 0.25))
+    # 얼굴 영역 라플라시안 분산(짧은 변 256px로 맞춘 뒤 측정, 해상도 무관). 낮을수록
+    # 흐리다. 2026-11-05 재보정: 실제 사진 7장 198~1046, 얼굴 폭 0.5% 블러 8~48 → 100.
+    # 그 전의 60은 원본 해상도 그대로 잰 값이라 휴대폰 원본(2500px대)이 51~52로 떨어졌다.
     min_blur_variance: float = field(
-        default_factory=lambda: _env_float("JOSEON_MIN_BLUR_VARIANCE", 60.0))
+        default_factory=lambda: _env_float("JOSEON_MIN_BLUR_VARIANCE", 100.0))
     # 좌우 회전(yaw) 허용치(도). 두 눈 간격 대비 코 위치로 근사한다.
     max_yaw_deg: float = field(
         default_factory=lambda: _env_float("JOSEON_MAX_YAW_DEG", 25.0))

@@ -128,3 +128,66 @@ def test_glasses_photo_not_rejected(glasses_photo_bytes):
     assert report.passed, f"안경 사진이 불합격: {report.reason_code} {report.metrics}"
     assert decoded is not None
     assert report.metrics["eye_count"] == 2.0
+
+
+def test_secondary_face_boxes_are_ignored(selfie_bytes, monkeypatch):
+    """가장 큰 얼굴보다 훨씬 작은 검출 박스는 얼굴 수에 세지 않는다.
+
+    휴대폰 원본(2500px대)에서 Haar 분류기가 머리카락·옷 주름에서 96~356px짜리 가짜
+    얼굴을 함께 찾아 MULTIPLE_FACES로 오거절했다(2026-11-05, 실제 사진 4장 중 3장).
+    """
+    real = input_quality._detect_faces
+
+    def with_noise(gray):
+        boxes = real(gray)
+        x, y, w, h = boxes[0]
+        return boxes + [(x + w, y + h, w // 10, h // 10)]   # 주인공 폭의 10%
+
+    monkeypatch.setattr(input_quality, "_detect_faces", with_noise)
+    decoded, report = input_quality.validate(
+        selfie_bytes, "image/jpeg", InputQualityConfig(), ALLOWED)
+    assert report.passed, report
+    assert report.metrics["face_count"] == 1.0
+
+
+def test_detection_boxes_are_in_original_coordinates(selfie_bytes):
+    """검출은 축소본에서 하지만 박스는 원본 좌표로 돌려준다."""
+    import io
+
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    image = ImageOps.exif_transpose(Image.open(io.BytesIO(selfie_bytes))).convert("RGB")
+    assert max(image.size) > input_quality._DETECT_MAX_SIDE   # 축소 경로를 타는 크기
+    decoded, report = input_quality.check_face_image(image, InputQualityConfig())
+    assert report.passed, report
+    x, y, w, h = decoded.face_box
+    assert w > 0.3 * min(image.size)          # 셀피의 얼굴은 짧은 변의 30% 이상
+    assert x + w <= image.width and y + h <= image.height
+    assert np.asarray(image)[y:y + h, x:x + w].size > 0
+
+
+def test_blur_score_is_resolution_independent(selfie_bytes):
+    """같은 사진은 원본이든 절반 크기든 비슷한 선명도 점수로 통과하고, 흐리면 떨어진다.
+
+    이전에는 원본 해상도 그대로 라플라시안 분산을 재서 같은 사진이 원본(244)에서는
+    기준 근처, 1/4 축소(692)에서는 여유 있게 통과하는 식으로 해상도에 끌려갔다.
+    """
+    import io
+
+    from PIL import Image, ImageFilter, ImageOps
+
+    config = InputQualityConfig()
+    image = ImageOps.exif_transpose(Image.open(io.BytesIO(selfie_bytes))).convert("RGB")
+    half = image.resize((image.width // 2, image.height // 2), Image.LANCZOS)
+    _, full_report = input_quality.check_face_image(image, config)
+    _, half_report = input_quality.check_face_image(half, config)
+    assert full_report.passed and half_report.passed
+    a, b = full_report.metrics["blur_variance"], half_report.metrics["blur_variance"]
+    assert 0.6 < b / a < 1.4, (a, b)
+
+    face_w = full_report.metrics["face_ratio"] * min(image.size)
+    blurred = image.filter(ImageFilter.GaussianBlur(face_w * 0.01))   # 얼굴 폭의 1%
+    decoded, report = input_quality.check_face_image(blurred, config)
+    assert decoded is None
+    assert report.reason_code is ReasonCode.IMAGE_BLURRY

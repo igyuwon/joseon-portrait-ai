@@ -25,9 +25,30 @@ from .workers.gpu_worker import GpuWorker
 
 logger = logging.getLogger(__name__)
 
+_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+def _configure_logging() -> None:
+    """앱 로거(INFO)를 켜고, uvicorn 로그에도 시각을 붙인다.
+
+    uvicorn은 자기 로거만 설정하므로 app.* 의 INFO(거절 사유 등)는 아무 데도 안 나갔고,
+    액세스 로그에는 시각이 없어 로그만으로는 "언제" 거절됐는지 알 수 없었다(2026-11-05).
+    """
+    root = logging.getLogger()
+    if not root.handlers:
+        logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
+    logging.getLogger("app").setLevel(logging.INFO)
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        for handler in logging.getLogger(name).handlers:
+            fmt = getattr(handler.formatter, "_fmt", "") or ""
+            if "asctime" not in fmt:
+                handler.setFormatter(logging.Formatter(
+                    "%(asctime)s " + (fmt or "%(levelname)s: %(message)s")))
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _configure_logging()
     settings = get_settings()
 
     missing = verify_assets()

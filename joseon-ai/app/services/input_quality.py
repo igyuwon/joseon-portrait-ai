@@ -98,15 +98,39 @@ def decode_image(data: bytes, mime_type: str,
     return image, None
 
 
+# 얼굴 검출은 긴 변을 이 크기로 줄인 사본에서 한다. 휴대폰 원본(2500px대)을 그대로 넣으면
+# Haar 분류기가 60px 창으로 훑으며 머리카락·옷 주름에서 96~356px짜리 가짜 얼굴을 함께 찾아
+# MULTIPLE_FACES로 오거절했다(2026-11-05, 실제 사진 4장 중 3장). 1280px로 줄이면 같은 사진이
+# 전부 1개로 잡힌다. 박스 좌표는 원본 크기로 되돌려 돌려준다.
+_DETECT_MAX_SIDE = 1280
+# 흐림 측정은 얼굴 영역의 짧은 변을 이 크기로 맞춘 뒤 한다. 라플라시안 분산은 해상도에 따라
+# 달라서(같은 사진이 원본 244 → 1/4 축소 692) 원본 그대로 재면 휴대폰 원본이 불리했다.
+_BLUR_NORM_SIDE = 256
+
+
 def _detect_faces(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
     face_cascade, _ = _cascades()
+    scale = min(1.0, _DETECT_MAX_SIDE / max(gray.shape[:2]))
+    small = gray if scale == 1.0 else cv2.resize(
+        gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     found = face_cascade.detectMultiScale(
-        gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60))
-    return [tuple(int(v) for v in box) for box in found]
+        small, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60))
+    return [tuple(int(round(v / scale)) for v in box) for box in found]
 
 
 def _blur_variance(gray: np.ndarray) -> float:
-    """라플라시안 분산. 초점이 맞을수록 고주파 성분이 많아 값이 커진다."""
+    """라플라시안 분산. 초점이 맞을수록 고주파 성분이 많아 값이 커진다.
+
+    해상도 영향을 없애려고 짧은 변을 _BLUR_NORM_SIDE로 맞춘 뒤 잰다. 실제 사진 7장은
+    198~1046, 얼굴 폭의 0.5%만큼 가우시안 블러를 주면 8~48로 떨어진다(2026-11-05).
+    """
+    h, w = gray.shape[:2]
+    if min(h, w) < 2:
+        return 0.0
+    scale = _BLUR_NORM_SIDE / min(h, w)
+    if scale != 1.0:
+        gray = cv2.resize(gray, None, fx=scale, fy=scale,
+                          interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
@@ -204,6 +228,10 @@ def check_face_image(image: Image.Image,
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
 
     faces = _detect_faces(gray)
+    if faces:
+        # 가장 큰 얼굴보다 훨씬 작은 박스는 주인공이 아니다(배경 인물·오검출). 세지 않는다.
+        widest = max(b[2] for b in faces)
+        faces = [b for b in faces if b[2] >= config.min_secondary_face_ratio * widest]
     metrics: dict[str, float] = {"face_count": float(len(faces))}
 
     if not faces:
