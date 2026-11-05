@@ -217,10 +217,27 @@ def test_style_is_recorded(client, selfie_bytes):
     accepted = client.post("/api/v1/generations",
                            json=make_request(selfie_bytes, mime="image/jpeg")).json()
     assert store.get(accepted["job_id"]).style_id == "REALISTIC"
-    # 첫 작업이 끝난 뒤 다음을 보낸다. 입력 검사(threadpool)와 worker의 출력 검사가 같은
-    # OpenCV cascade 객체를 동시에 쓰면 detectMultiScale이 단언 오류를 낸다.
     _wait_terminal(client, accepted["job_id"])
     accepted = client.post("/api/v1/generations",
                            json=make_request(selfie_bytes, style_id="ORIENTAL_PAINTING",
                                              mime="image/jpeg")).json()
     assert store.get(accepted["job_id"]).style_id == "ORIENTAL_PAINTING"
+
+
+def test_concurrent_posts_do_not_share_cascade(client, selfie_bytes):
+    """앞 작업의 출력 검사와 뒤 요청의 입력 검사가 겹쳐도 접수돼야 한다.
+
+    입력 검사(API threadpool)와 출력 검사(worker 스레드)는 같은 Haar cascade로
+    얼굴을 찾는다. OpenCV CascadeClassifier는 스레드 안전하지 않아 한 객체를 두
+    스레드가 동시에 쓰면 detectMultiScale이 단언 오류(getScaleData)로 죽는다.
+    그래서 첫 작업이 끝나길 기다리지 않고 바로 두 번째를 보낸다(2026-10-29).
+    """
+    payload = make_request(selfie_bytes, mime="image/jpeg")
+    first = client.post("/api/v1/generations", json=payload)
+    assert first.status_code == 202, first.text
+    second = client.post("/api/v1/generations", json=payload)
+    assert second.status_code == 202, second.text
+
+    for body in (first.json(), second.json()):
+        final = _wait_terminal(client, body["job_id"])
+        assert final["status"] == JobStatus.SUCCEEDED.value, final
