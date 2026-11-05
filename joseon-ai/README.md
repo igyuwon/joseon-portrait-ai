@@ -176,6 +176,8 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
 | `CHORYE_MALE` / `CHORYE_FEMALE` | 초례 신랑·신부 | `assets/costume_chorye_*.png` |
 | `HWANGAP_MALE` / `HWANGAP_FEMALE` | 환갑 | `assets/costume_hwangap_*.png` |
 
+의례 의상 6종은 2026-11-05 사용자 제공 전신 이미지다. 원본(투명 배경 RGBA)은 `assets/src/`, 운영 파일은 흰색 위에 합성해 1072×1440으로 맞춘 것, 이전 시안은 `assets/archive/`. 초례·환갑 남 의상에는 사모가 들어 있어야 한다 — 글로 지정하면 갓으로 그려진다(`preset_registry` 주석).
+
 | background_id | 배경 | 파일 | 출처 |
 |---|---|---|---|
 | `PALACE_COURTYARD` | 궁궐 앞마당 | `assets/background_palace.png` | 기존 배경 |
@@ -224,7 +226,7 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
 | `JOSEON_LIGHTNING_REPO` / `JOSEON_LIGHTNING_FILE` | `lightx2v/Qwen-Image-Lightning` / `Qwen-Image-Edit-2509/…-{steps}steps-V1.0-bf16.safetensors` | Lightning LoRA 출처. 모델을 2511 등으로 바꾸면 그 모델용 LoRA로 함께 바꾼다 |
 | `JOSEON_TRANSFORMER_FILE` | 없음 | `JOSEON_QUANT=bf16`일 때 ComfyUI 형식 단일 safetensors 경로. 지정하면 HF에서 다시 받지 않음 |
 | `JOSEON_MODE` | `compose` | 장면 생성. `composite`는 의상 생성 후 배경 코드 합성 |
-| `JOSEON_STAGE0` | `1` | 입력 사진의 모자·선글라스·이어폰을 편집 모델로 먼저 지움(Stage 0, 약 +33초) |
+| `JOSEON_STAGE0` | `0` | 입력 사진의 모자·선글라스·이어폰을 편집 모델로 먼저 지움(Stage 0, 약 +23~33초). 운영은 액세서리 없는 사진만 받으므로 기본 끔 |
 | `JOSEON_STEPS` | `4` | 추론 스텝 |
 | `JOSEON_SEED` | `2024` | 시드 고정(재현용) |
 | `JOSEON_PERSON_HEIGHT` | `0.88` | 인물 키(배경 높이 대비) |

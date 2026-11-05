@@ -196,20 +196,38 @@ STAGE2_PROMPTS["JOSEON_HWANGAP_V1"] = STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
 # 의상에 머리장식이 포함된 프리셋. 1단계 프롬프트에 존재 사실만 덧붙인다.
 _HEADWEAR_CLAUSE = " They are also wearing the headwear from the second photo on their head."
 
+# 전체 장면 프롬프트(PROMPTS)의 의상 구절. 의상 이미지에 머리쓰개가 없는 프리셋은 이 구절을
+# _wear_clause()가 "옷은 image 3, 모자는 글로"로 바꿔 쓴다.
+_WEAR_IMAGE3 = "wearing the garments and headwear from image 3"
+
+# 머리쓰개를 글로 지정하는 길(headwear=)은 남겨 두되 현재 쓰는 의상은 없다. 2026-11-05 실험
+# (outputs/costume_v2, 남자 얼굴 5명): 의상 이미지에서 사모를 빼고 글로 적으면 — 생김새 묘사 2종,
+# 이름만("a samo") — 15장 전부 갓(챙 넓은 모자)으로 그려졌다. 반대로 사모가 들어 있는 의상 이미지는
+# 9/9 사모로 나왔다. 머리쓰개는 글이 아니라 image 3에 넣어야 한다.
+
 
 @dataclass(frozen=True)
 class _CostumeSpec:
     image: str
+    # 의상 이미지(image 3)에 머리쓰개가 들어 있는가. False면 headwear 문구를 쓰지 않거나
+    # headwear(글)로 대신한다.
     has_headwear: bool = True
+    # 이미지에 없는 머리쓰개를 글로 지정할 때. has_headwear=False와 함께 쓴다.
+    headwear: str | None = None
+
+    def __post_init__(self) -> None:
+        assert not (self.has_headwear and self.headwear), self.image
 
 
 # 의상 이미지는 3:4 세로다(§2.3). 성별 구분 없이 누구나 고를 수 있다.
 _COSTUMES: dict[CostumeId, _CostumeSpec] = {
     CostumeId.NAVY_ROBE_GAT: _CostumeSpec("costume_male.png"),
     CostumeId.RED_ROBE_GACHE: _CostumeSpec("costume_female.png"),
-    # 의례 의상 6종은 모델로 생성한 시안(Apache 2.0 모델, 라이선스 문제 없음). 전부
-    # 머리쓰개를 포함한다 — 합성 프롬프트의 "headwear from image 3"가 입력 사진의
-    # 머리·모자를 덮을 것이 있어야 하기 때문(outputs/accessories 실험).
+    # 의례 의상 6종: 2026-11-05 사용자 제공 전신 이미지. 원본은 투명 배경 RGBA(assets/src/)이고
+    # 운영 파일은 흰색 위에 합성해 1072×1440으로 맞춘 것 — 생성기가 .convert("RGB")로 읽어 투명이
+    # 검정이 되기 때문. 얼굴 자리는 흰 구멍. 10-27 시안은 assets/archive/. 전부 머리쓰개를 포함한다
+    # (초례·환갑 남은 사모): 합성 프롬프트의 "headwear from image 3"가 입력 사진의 머리·모자를 덮을
+    # 것이 있어야 하고(outputs/accessories 실험), 사모는 글로 지정하면 갓이 된다(위 주석).
     CostumeId.DOL_MALE: _CostumeSpec("costume_dol_male.png"),
     CostumeId.DOL_FEMALE: _CostumeSpec("costume_dol_female.png"),
     CostumeId.CHORYE_MALE: _CostumeSpec("costume_chorye_male.png"),
@@ -217,6 +235,14 @@ _COSTUMES: dict[CostumeId, _CostumeSpec] = {
     CostumeId.HWANGAP_MALE: _CostumeSpec("costume_hwangap_male.png"),
     CostumeId.HWANGAP_FEMALE: _CostumeSpec("costume_hwangap_female.png"),
 }
+
+
+def _wear_clause(costume_id: CostumeId) -> str:
+    """전체 장면 프롬프트의 의상 구절. 머리쓰개를 글로 지정한 의상은 그 문구로 바꾼다."""
+    spec = _COSTUMES[costume_id]
+    if spec.headwear:
+        return f"wearing the garments from image 3 and, on their head, {spec.headwear}"
+    return _WEAR_IMAGE3
 
 
 @dataclass(frozen=True)
@@ -385,9 +411,11 @@ class Preset:
 
     @property
     def prompt(self) -> str:
-        """승인된 전체 장면 프롬프트(가이드 §5)에 화풍 문단을 끼운 것."""
-        return _apply_style(PROMPTS[self.prompt_id].format(placement=self._placement),
-                            self.style_id)
+        """승인된 전체 장면 프롬프트(가이드 §5)에 의상 구절·화풍 문단을 끼운 것."""
+        text = PROMPTS[self.prompt_id]
+        assert _WEAR_IMAGE3 in text, self.prompt_id
+        text = text.replace(_WEAR_IMAGE3, _wear_clause(self.costume_id))
+        return _apply_style(text.format(placement=self._placement), self.style_id)
 
     @property
     def scene_prompt(self) -> str:
@@ -399,7 +427,12 @@ class Preset:
     def costume_prompt(self) -> str:
         """1단계(의상 입히기)용 프롬프트."""
         base = STAGE1_PROMPTS[self.prompt_id]
-        return base + _HEADWEAR_CLAUSE if _COSTUMES[self.costume_id].has_headwear else base
+        spec = _COSTUMES[self.costume_id]
+        if spec.has_headwear:
+            return base + _HEADWEAR_CLAUSE
+        if spec.headwear:
+            return base + f" They are also wearing {spec.headwear} on their head."
+        return base
 
 
 class UnknownBackgroundError(LookupError):
