@@ -206,7 +206,7 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
 | `JOSEON_API_KEYS` | (없음) | 쉼표 구분. 비면 **인증 꺼짐**(개발 전용) |
 | `JOSEON_ASSETS_DIR` | `assets/` | 프리셋 자산 경로 |
 | `JOSEON_MIN_FACE_RATIO` | `0.12` | 얼굴 최소 크기(짧은 변 대비) |
-| `JOSEON_MIN_BLUR_VARIANCE` | `100` | 얼굴 영역 라플라시안 분산 하한. 짧은 변 256px로 맞춘 뒤 재므로 해상도와 무관(2026-11-05 재보정, 그 전 60은 원본 해상도 기준) |
+| `JOSEON_MIN_BLUR_VARIANCE` | `60` | 얼굴 영역 라플라시안 분산 하한. 얼굴 짧은 변을 256px로 맞춘 뒤 재므로 해상도와 무관(2026-11-05 재보정: 선명한 사진 73~1046, 블러 8~48. 그 전 60은 원본 해상도 기준이라 숫자만 같음) |
 | `JOSEON_MIN_SECONDARY_FACE_RATIO` | `0.25` | 가장 큰 얼굴 폭 대비 이보다 좁은 검출 박스는 얼굴 수에 세지 않음(배경 인물·오검출) |
 | `JOSEON_MAX_YAW_DEG` / `JOSEON_MAX_ROLL_DEG` | `25` / `20` | 포즈 허용치 |
 | `JOSEON_REQUIRE_EYES` | `1` | 두 눈이 검출되지 않으면 거부(`EYES_NOT_DETECTED`). 0이면 포즈 판정만 건너뜀 |

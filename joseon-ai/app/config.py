@@ -45,10 +45,12 @@ class InputQualityConfig:
     min_secondary_face_ratio: float = field(
         default_factory=lambda: _env_float("JOSEON_MIN_SECONDARY_FACE_RATIO", 0.25))
     # 얼굴 영역 라플라시안 분산(짧은 변 256px로 맞춘 뒤 측정, 해상도 무관). 낮을수록
-    # 흐리다. 2026-11-05 재보정: 실제 사진 7장 198~1046, 얼굴 폭 0.5% 블러 8~48 → 100.
-    # 그 전의 60은 원본 해상도 그대로 잰 값이라 휴대폰 원본(2500px대)이 51~52로 떨어졌다.
+    # 흐리다. 2026-11-05 재보정: 이쪽 실제 사진 7장은 198~1046, 얼굴 폭 0.5% 가우시안 블러는
+    # 8~48. 처음 100으로 잡았더니 배포 직후 백엔드 시험 사진이 73.5·99.6으로 거절됐다(피부 보정이
+    # 들어간 셀피는 이 대역에 온다) → 블러 대역 바로 위인 60. 그 전의 60은 원본 해상도 그대로 잰
+    # 값이라 숫자만 같고 뜻이 다르다(휴대폰 원본이 51~52로 떨어졌다).
     min_blur_variance: float = field(
-        default_factory=lambda: _env_float("JOSEON_MIN_BLUR_VARIANCE", 100.0))
+        default_factory=lambda: _env_float("JOSEON_MIN_BLUR_VARIANCE", 60.0))
     # 좌우 회전(yaw) 허용치(도). 두 눈 간격 대비 코 위치로 근사한다.
     max_yaw_deg: float = field(
         default_factory=lambda: _env_float("JOSEON_MAX_YAW_DEG", 25.0))
