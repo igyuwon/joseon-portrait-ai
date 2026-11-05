@@ -36,14 +36,19 @@ def _configure_logging() -> None:
     """
     root = logging.getLogger()
     if not root.handlers:
-        logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
+        # 루트는 WARNING: INFO로 올리면 httpx·huggingface 같은 라이브러리 로그가 쏟아진다.
+        logging.basicConfig(level=logging.WARNING, format=_LOG_FORMAT)
     logging.getLogger("app").setLevel(logging.INFO)
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         for handler in logging.getLogger(name).handlers:
-            fmt = getattr(handler.formatter, "_fmt", "") or ""
-            if "asctime" not in fmt:
-                handler.setFormatter(logging.Formatter(
-                    "%(asctime)s " + (fmt or "%(levelname)s: %(message)s")))
+            formatter = handler.formatter
+            fmt = getattr(formatter, "_fmt", "") or ""
+            if formatter is None or "asctime" in fmt:
+                continue
+            # uvicorn의 포매터(levelprefix·client_addr 등을 채우는 서브클래스)는 그대로 두고
+            # 포맷 문자열 앞에 시각만 붙인다. 포매터를 바꿔 끼우면 그 필드들이 없어 깨진다.
+            formatter._fmt = "%(asctime)s " + fmt
+            formatter._style._fmt = formatter._fmt
 
 
 @asynccontextmanager
