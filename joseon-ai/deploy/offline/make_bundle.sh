@@ -1,0 +1,39 @@
+#!/bin/bash
+# 폐쇄망 반입 번들 만들기(인터넷이 되는 13번 서버에서 실행). 결과: <번들 폴더>/{models,wheels,python,app,scripts}
+#   bash deploy/offline/make_bundle.sh /home/kevin/culture/폐쇄망_bundle/joseon-ai-offline-$(date +%F)
+# 전제: 이 저장소의 .venv 에 운영 패키지가 설치돼 있고, ~/.cache/huggingface 에 아래 세 모델이 받아져 있다.
+set -euo pipefail
+B=${1:?번들 폴더}; REPO=$(cd "$(dirname "$0")/.." && pwd); V=$REPO/../.venv/bin; H=${HF_HOME:-$HOME/.cache/huggingface}/hub
+PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only.tar.gz"
+DIFFUSERS_COMMIT=d30c748f5f5d0925a5af14dc0e6a6de983025e63   # .venv 의 diffusers 0.41.0.dev0 (PyPI 미배포)
+mkdir -p "$B"/{models/hf/hub,wheels,python,app,scripts}
+
+echo "[1/5] 모델(HF 캐시 구조 그대로, 심볼릭 링크는 실제 파일로)"
+copy() { r=$1; c=$2; shift 2; mkdir -p "$B/models/hf/hub/$r/refs" "$B/models/hf/hub/$r/snapshots/$c"; printf '%s' "$c" > "$B/models/hf/hub/$r/refs/main"
+         rsync -aL --info=progress2 "$@" "$H/$r/snapshots/$c/" "$B/models/hf/hub/$r/snapshots/$c/"; }
+copy models--Qwen--Qwen-Image-Edit-2509 "$(cat "$H/models--Qwen--Qwen-Image-Edit-2509/refs/main")"          # text_encoder·vae·tokenizer·processor·scheduler (transformer 는 config 만)
+copy models--unsloth--Qwen-Image-Edit-2509-GGUF "$(cat "$H/models--unsloth--Qwen-Image-Edit-2509-GGUF/refs/main")"   # qwen-image-edit-2509-Q6_K.gguf
+copy models--lightx2v--Qwen-Image-Lightning "$(cat "$H/models--lightx2v--Qwen-Image-Lightning/refs/main")" --exclude='*8steps*'
+
+echo "[2/5] 파이썬 휠(.venv 와 같은 버전으로 고정)"
+cp "$REPO/deploy/offline/requirements-download.txt" "$REPO/deploy/offline/requirements-install.txt" "$B/wheels/"
+"$V/pip" freeze > "$B/wheels/_freeze_$(hostname)_$(date +%F).txt"
+"$V/pip" download -d "$B/wheels" -r "$B/wheels/requirements-download.txt" --prefer-binary --extra-index-url https://download.pytorch.org/whl/cu121
+"$V/pip" download -d "$B/wheels" --prefer-binary "diffusers @ git+https://github.com/huggingface/diffusers.git@$DIFFUSERS_COMMIT" cffi
+rm -f "$B"/wheels/diffusers-*.zip
+# 고정 목록보다 새 버전이 섞여 들어오면(의존성 해석) 지운다 — 설치 때 고정 버전이 선택되지만 목록을 깔끔히 유지
+if ls "$B"/wheels/diffusers-*.whl >/dev/null 2>&1; then :; else "$V/pip" wheel --no-deps -w "$B/wheels" "diffusers @ git+https://github.com/huggingface/diffusers.git@$DIFFUSERS_COMMIT"; fi
+
+echo "[3/5] 독립 실행형 CPython 3.12"
+curl -L -sf -o "$B/python/$(basename "${PY_URL//%2B/+}")" "$PY_URL"
+
+echo "[4/5] 코드(git HEAD)"
+SHA=$(git -C "$REPO" rev-parse --short HEAD)
+git -C "$REPO" archive --format=tar.gz --prefix=joseon-ai/ -o "$B/app/joseon-ai-$SHA.tar.gz" HEAD:joseon-ai
+git -C "$REPO" log -1 --format='%H %ci %s' HEAD > "$B/app/COMMIT.txt"
+cp "$REPO/tests/fixtures/selfie.jpg" "$B/app/sample_face.jpg"      # 점검용 얼굴(git 미추적 파일이라 따로 넣는다)
+
+echo "[5/5] 설치 스크립트·안내"
+cp "$REPO"/deploy/offline/{install.sh,run.sh,check.sh,check_generate.py,joseon-ai.env.example,joseon-ai.service,Dockerfile} "$B/scripts/"
+cp "$REPO/deploy/offline/README.md" "$B/README.md"
+du -sh "$B"/*; echo "완료: $B"

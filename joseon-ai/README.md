@@ -198,6 +198,12 @@ CUDA_VISIBLE_DEVICES=0 ../.venv/bin/python scripts/smoke_generate.py \
 같은 이미지 안에 있는지, 검정 부품이 배경과 대비되는지, 복식 고증 오류가 없는지는
 사람이 확인해야 할 항목이다.
 
+## 폐쇄망 설치
+
+인터넷 없는 서버에는 번들(약 37GB: 모델·패키지 휠·독립 실행형 파이썬·코드) 하나로 설치한다.
+번들 만들기는 `deploy/offline/make_bundle.sh <번들 폴더>`(13번 서버), 대상 서버에서는 `scripts/install.sh` →
+`joseon-ai.env` 편집 → `run.sh`(또는 systemd) → `check.sh`. 절차·요구사항·검증 기록은 [deploy/offline/README.md](deploy/offline/README.md).
+
 ## 환경변수
 
 | 변수 | 기본값 | 의미 |

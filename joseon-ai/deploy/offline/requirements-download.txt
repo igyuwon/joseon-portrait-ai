@@ -1,0 +1,17 @@
+torch==2.5.1+cu121
+torchvision==0.20.1+cu121
+transformers==5.16.1
+accelerate==1.14.0
+gguf==0.19.0
+peft==0.21.2
+safetensors==0.8.0
+huggingface_hub==1.30.0
+fastapi==0.142.4
+uvicorn[standard]==0.54.0
+pydantic==2.13.5
+pillow==12.3.0
+opencv-contrib-python-headless==4.11.0.86   # 5.0 headless 에는 CascadeClassifier 가 없다(contrib 4.x 필요)
+numpy==2.5.2
+pytest==9.1.1
+httpx==0.28.1
+sentencepiece==0.2.2

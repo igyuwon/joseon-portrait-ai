@@ -5,7 +5,7 @@ pydantic>=2.7
 
 # 이미지 처리 / 입력·출력 품질 검사
 Pillow>=10.0
-opencv-python-headless>=4.9
+opencv-python-headless>=4.9,<5   # 5.0 에는 CascadeClassifier(Haar 얼굴 검출)가 없다. 폐쇄망 번들은 contrib-headless 4.11 고정
 numpy>=1.26
 
 # 테스트
