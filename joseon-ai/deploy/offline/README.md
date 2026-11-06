@@ -5,22 +5,25 @@
 
 ## 1. 번들 구성
 
+API 운영에 필요한 것만 들어 있다(테스트·문서·실험 스크립트·이전 의상 자산·RGBA 원본은 제외).
+
 ```
 joseon-ai-offline-2026-11-06/
 ├── README.md                 이 문서
 ├── SHA256SUMS                반입 후 무결성 확인용 (sha256sum -c SHA256SUMS)
-├── app/      38MB            joseon-ai-d422ba2.tar.gz (코드·프리셋 자산·테스트), COMMIT.txt, sample_face.jpg(점검용 얼굴)
+├── app/      18MB            joseon-ai-<커밋>.tar.gz = app/ 코드 + 코드가 참조하는 assets 15장(배경 7·의상 8), COMMIT.txt, sample_face.jpg(점검용)
 ├── python/   65MB            CPython 3.12.16 독립 실행형(astral-sh/python-build-standalone) — 대상 서버에 파이썬이 없어도 됨
-├── wheels/   2.8GB           torch 2.5.1+cu121, diffusers 0.41.0.dev0(git d30c748), transformers 5.16.1 등 모든 의존 패키지 휠
-│                             requirements-install.txt(설치 목록) · _freeze_*.txt(13번 서버 전체 패키지 기록)
+├── wheels/   2.8GB           런타임 패키지 휠 73개: torch 2.5.1+cu121(+torchvision), diffusers 0.41.0.dev0(git d30c748), transformers 5.16.1, accelerate, gguf, peft,
+│                             fastapi, uvicorn, opencv-contrib-python-headless 4.11 등 + 의존성. requirements-install.txt 가 설치 목록
 ├── models/   34GB            Hugging Face 캐시 구조(hub/models--*/refs/main + snapshots/<커밋>/)
 │   ├── Qwen/Qwen-Image-Edit-2509          text_encoder 16GB, vae, tokenizer, processor, scheduler (bf16 트랜스포머는 제외)
 │   ├── unsloth/Qwen-Image-Edit-2509-GGUF  qwen-image-edit-2509-Q6_K.gguf 17GB (트랜스포머)
 │   └── lightx2v/Qwen-Image-Lightning      Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors 0.8GB
-└── scripts/                  install.sh · run.sh · check.sh · check_generate.py · joseon-ai.env.example · joseon-ai.service · Dockerfile
+└── scripts/                  install.sh · run.sh · check.sh · check_generate.py · joseon-ai.env.example · joseon-ai.service
 ```
 
 모델·LoRA 라이선스: Qwen-Image-Edit-2509 Apache-2.0, GGUF 변환본 동일, Lightning LoRA Apache-2.0(상업 이용 가능).
+Docker 로 배포하려면 저장소의 `deploy/offline/Dockerfile` 을 쓴다(번들에는 넣지 않음, 13번에서 빌드 미검증).
 
 ## 2. 대상 서버 요구사항
 
@@ -40,7 +43,6 @@ joseon-ai-offline-2026-11-06/
 
 ```bash
 cd /home/kevin/culture/폐쇄망_bundle
-sha256sum joseon-ai-offline-2026-11-06/{app,python,wheels,models,scripts}/**/* > joseon-ai-offline-2026-11-06/SHA256SUMS   # make_bundle 이 이미 만들어 둠
 tar cf joseon-ai-offline-2026-11-06.tar joseon-ai-offline-2026-11-06      # 37GB, 압축해도 거의 안 줄므로 압축 생략
 ```
 
@@ -108,7 +110,7 @@ journalctl -u joseon-ai -f
 - 코드만 갱신할 때: 13번에서 `git archive` 로 만든 새 `app/joseon-ai-<커밋>.tar.gz` 만 반입해 `/opt/joseon-ai/joseon-ai/` 를 교체하고 재시작. 패키지·모델은 그대로.
 - 모델·패키지가 바뀔 때: 13번에서 `deploy/offline/make_bundle.sh` 로 번들을 다시 만든다(바뀐 폴더만 반입해도 됨).
 - GPU 가 안 잡힐 때: `/opt/joseon-ai/python/bin/python3 -c "import torch; print(torch.cuda.is_available())"` 가 False 면 드라이버(≥525)·`nvidia-smi` 확인.
-- Docker 로 운영하려면 `scripts/Dockerfile` 참고(인터넷 되는 빌드 머신에서 `docker build` → `docker save` 로 반입, 모델은 볼륨). 13번 서버에는 Docker 권한이 없어 빌드는 미검증.
+- Docker 로 운영하려면 저장소 `deploy/offline/Dockerfile` 참고(인터넷 되는 빌드 머신에서 `docker build` → `docker save` 로 반입, 모델은 볼륨). 13번 서버에는 Docker 권한이 없어 빌드는 미검증.
 
 ## 9. 13번 서버 검증 기록 (2026-11-06)
 
@@ -116,13 +118,13 @@ journalctl -u joseon-ai -f
 `HF_ENDPOINT` 도 막은 상태(= 네트워크 완전 차단)에서 GPU 1, 포트 8078 로 기동해 `check.sh` 로 1장 생성에 성공했다.
 | 단계 | 결과 |
 |---|---|
-| install.sh | 파이썬 3.12.16 전개, 휠 79개 오프라인 설치(`pip check` 이상 없음), 코드·모델 배치 |
-| run.sh (네트워크 차단) | 11:32 기동 → 11:33:36 `/health` ok (적재 약 1분 30초, 페이지 캐시 있을 때. 콜드 디스크면 2~6분) |
-| check.sh | 초례 신랑 1장 SUCCEEDED, 111초(첫 요청 워밍업 포함). 결과 파일이 13번 운영 8077(같은 코드·시드·Stage 0 켬)의 출력과 바이트 단위로 같음 |
+| install.sh | 파이썬 3.12.16 전개, 휠 73개 오프라인 설치(`pip check` 이상 없음), 코드(app/ + assets 15장)·모델 배치 |
+| run.sh (네트워크 차단) | 12:20 기동 → 12:22:02 `/health` ok (적재 약 1분 30초, 페이지 캐시 있을 때. 콜드 디스크면 2~6분) |
+| check.sh | 초례 신랑 1장 SUCCEEDED, 106초(첫 요청 워밍업 포함). 결과 파일이 13번 운영 8077(같은 코드·시드·Stage 0 켬)의 출력과 바이트 단위로 같음 |
 | 인증 | X-API-Key 없이 POST → 401 |
 
 번들을 만들며 걸렸던 문제(모두 반영됨):
 1. diffusers(git 빌드)의 의존 패키지가 빠짐 → `pip download` 로 의존성까지 받도록 수정.
 2. 독립 실행형 파이썬이 실행 계정의 `~/.local/lib/python3.12/site-packages` 를 읽어 엉뚱한 패키지(soundfile)를 import → 모든 스크립트에 `PYTHONNOUSERSITE=1`.
 3. `opencv-python-headless 5.0` 에는 `cv2.CascadeClassifier` 가 없다(13번은 같이 깔린 contrib 4.11 이 쓰이고 있었음) → `opencv-contrib-python-headless 4.11.0.86` 으로 고정.
-
+4. 패키지를 런타임 필요분으로 줄이면서 torchvision 을 뺐더니 파이프라인 적재 실패(transformers 의 Qwen2VL 비디오 프로세서가 요구) → 다시 포함. pytest·httpx(테스트용)·sentencepiece 는 제외해도 동작.
