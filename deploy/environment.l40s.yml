@@ -1,0 +1,84 @@
+# joseon-ai 추론 서버 환경 (L40S 48GB 기준)
+#
+# 현재 3090 Ti에서 검증된 synthetic/.venv의 버전을 그대로 고정했다(2026-10-15 기준).
+# L40S(Ada, sm_89)는 torch 2.5.1+cu121이 지원하므로 같은 빌드를 쓴다. 드라이버는
+# CUDA 12.1 이상(≥ 525)이면 된다.
+#
+# 설치:
+#   conda env create -f deploy/environment.l40s.yml
+#   conda activate joseon-l40s
+#   python -m pytest -q                                      # GPU 없이 스텁으로 통과해야 함
+#   python -m src.inference.smoke_generate --face assets/faces/kevin.jpg \
+#       --preset CHORYE_MALE --out /tmp/out.png              # 실제 생성 확인
+#   python -m uvicorn src.inference.generation_api:api --host 0.0.0.0 --port 8077
+#
+# 모델 가중치는 첫 호출에서 HF_HOME 아래로 자동 다운로드된다(README §모델).
+#   - Qwen/Qwen-Image-Edit-2509 (텍스트 인코더·VAE·스케줄러, 약 16GB)
+#   - unsloth/Qwen-Image-Edit-2509-GGUF Q6_K (트랜스포머, 16.9GB)  ← 현재 코드 기본
+#   - lightx2v/Qwen-Image-Lightning 4스텝 LoRA
+# 디스크는 모델 캐시 60GB 이상 잡아 둔다(fp8 전환 시 원본 트랜스포머 40.9GB 추가).
+#
+# 48GB 활용(fp8 저장 + 오프로드 제거)은 src/inference/pipeline.py 의 _load_qwen 을
+# 고쳐야 켜진다(docs/모델_및_파이프라인.md 참고). 이 파일만으로는 24GB 구성과 동일하게
+# GGUF Q6_K + CPU 오프로드로 돈다 — 그 상태로도 48GB에서 그대로 동작한다.
+
+name: joseon-l40s
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - git                      # diffusers를 git 커밋으로 고정 설치하기 위해 필요
+  - pip:
+      # --- GPU 추론 (torch는 cu121 휠 인덱스에서)
+      - --extra-index-url https://download.pytorch.org/whl/cu121
+      - torch==2.5.1+cu121
+      - torchvision==0.20.1+cu121
+      - triton==3.1.0
+      # diffusers는 QwenImageEditPlusPipeline·GGUF·layerwise casting이 있는 개발 커밋을
+      # 고정한다. 릴리스 버전(0.3x)에는 2509 파이프라인이 없다.
+      - git+https://github.com/huggingface/diffusers.git@d30c748f5f5d0925a5af14dc0e6a6de983025e63
+      - transformers==5.16.1
+      - accelerate==1.14.0
+      - peft==0.21.2             # Lightning LoRA 적재
+      - gguf==0.19.0             # GGUF 트랜스포머 적재
+      - safetensors==0.8.0
+      - sentencepiece==0.2.2
+      - protobuf==4.25.9
+      - huggingface_hub==1.30.0
+      # --- API 서버
+      - fastapi==0.142.4
+      - uvicorn[standard]==0.54.0
+      - pydantic==2.13.5
+      - pydantic-settings==2.15.0
+      - httpx==0.28.1
+      # --- 이미지 처리 / 입출력 품질 검사 / composite 모드 배경 제거
+      - Pillow==12.3.0
+      - numpy==2.5.2
+      # 5.0.0.93은 cv2.CascadeClassifier(입력 얼굴 검출)가 없어 테스트 13개가 깨진다.
+      # 3090 Ti .venv는 5.0과 contrib 4.11이 같이 깔려 4.11이 로드되고 있었다.
+      - opencv-python-headless==4.11.0.86
+      - rembg==2.0.85            # composite 모드에서만 사용(첫 호출 시 u2net 다운로드)
+      - onnxruntime==1.30.0      # rembg 백엔드(CPU)
+      # --- 테스트
+      - pytest==9.1.1
+
+# conda activate 시 자동으로 설정되는 환경변수. 전부 README §환경변수에 있는 기존 값이다.
+variables:
+  # ~/.local(user-site) 패키지가 환경에 섞이지 않게 한다. 3090 Ti 검증 때 ~/.local의
+  # 깨진 soundfile이 transformers import를 막은 적이 있다.
+  PYTHONNOUSERSITE: "1"
+  # 서버 디스크 구성에 따라 켠다. 비우면 기본값(~/.cache/huggingface)을 쓴다.
+  # HF_HOME: /data/hf-cache
+  CUDA_VISIBLE_DEVICES: "0"
+  PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True   # 큰 활성화 텐서 단편화 완화
+  JOSEON_MODE: compose
+  JOSEON_STEPS: "4"
+  JOSEON_SEED: "2024"
+  JOSEON_OUTPUT_HEIGHT: "1440"
+  JOSEON_QUANT: Q6_K                   # GGUF 등급. bf16 이면 양자화 없는 원본 트랜스포머(48GB GPU 전용)
+  # JOSEON_TRANSFORMER_FILE: /var/tmp/test-01_envs/models/qwen_image_edit_2509_bf16.safetensors
+  JOSEON_WORKER_CONCURRENCY: "1"       # GPU 1장 = 1. 48GB여도 모델 1벌이라 1 유지
+  JOSEON_API_KEYS: ""                  # 운영 투입 전 반드시 키 지정(비우면 인증 해제)
+  # 배경 코드 합성 모듈은 src/utils/composite.py 로 저장소 안에 있어 경로 설정이 필요 없다
+  # (예전 JOSEON_SYNTHETIC_DIR 는 없어졌다).

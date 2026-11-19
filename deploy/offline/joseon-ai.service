@@ -1,0 +1,22 @@
+# systemd 유닛 예시. install.sh 가 __DEST__ 를 설치 위치로 바꿔 <설치 위치>/joseon-ai.service 로 만들어 둔다.
+#   sudo cp <설치 위치>/joseon-ai.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl enable --now joseon-ai && systemctl status joseon-ai
+# 로그를 남기지 않는다: 서버 출력(기동·종료 안내, 오류)을 journald에 기록하지 않고 버린다.
+# 기동이 안 될 때는 서비스를 멈추고 run.sh 를 포그라운드로 실행해 화면에서 원인을 본다.
+[Unit]
+Description=joseon-ai image generation API (offline)
+After=network.target
+
+[Service]
+Type=simple
+User=joseon
+WorkingDirectory=__DEST__
+ExecStart=__DEST__/run.sh
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=900
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target
