@@ -30,6 +30,7 @@ GPU 번호는 사용 환경에 맞게 선택한다. 더미 서버는 `JOSEON_STU
 | `GET /api/v1/generations/{job_id}` | 작업 ID | 200 상태·품질 검사·결과 |
 | `DELETE /api/v1/generations/{job_id}` | 작업 ID | 202 취소 접수 |
 | `GET /health` | 없음 | 200 `ok` / 503 `loading`·`error`, `model_loaded`, `queued`, `running` |
+| `GET /api/v1/system/metrics` | 없음 | 200 VM 자원 지표(CPU·메모리·디스크·GPU·서버 프로세스) |
 
 생성 요청은 `Content-Type: application/json`이다. 인증 헤더는 없다. 나중에 인증을
 다시 쓰기로 하면 서버에 `JOSEON_API_KEYS`를 설정하고 백엔드가 `X-API-Key` 헤더를
@@ -232,6 +233,51 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}`를 202로 반환한다. 대기
   보낸다. 생성 시간 제한(300초)에 적재 시간이 들어가지 않는다.
 - 연결 실패나 타임아웃이면 서버 이상으로 판단한다.
 - 인증 없이 호출한다.
+
+## VM 자원 지표 (`GET /api/v1/system/metrics`)
+
+관리자 시스템 현황 화면용이다(2026-11-23 요청). 챗봇AI 서버(API-I3 표 1-53)와 필드 이름·타입·뜻이
+같아서, 이 응답만 필드 이름이 camelCase다.
+
+```json
+{
+  "measuredAt": "2026-11-23T08:26:46.978Z",
+  "scope": "vm",
+  "cpu": {"cores": 36, "usagePercent": 15.1, "loadAverage": [17.66, 17.98, 19.18]},
+  "memory": {"totalBytes": 134726623232, "usedBytes": 79519428608,
+             "availableBytes": 55207194624, "usedPercent": 59.0},
+  "disks": [
+    {"mount": "/", "fsType": "ext4", "totalBytes": 982820896768,
+     "usedBytes": 826569895936, "freeBytes": 106250915840, "usedPercent": 88.6}
+  ],
+  "disk": {"path": "/home/kevin/culture/synthetic", "totalBytes": 982820896768,
+           "freeBytes": 106250915840, "usedBytes": 826569895936, "usedPercent": 88.6},
+  "gpus": [
+    {"index": 2, "uuid": "GPU-9540e357-…", "name": "NVIDIA GeForce RTX 3090 Ti",
+     "utilizationPercent": 0, "memoryTotalMiB": 24564, "memoryUsedMiB": 809,
+     "memoryUsedPercent": 3.3, "temperatureC": 31, "powerW": 24.07,
+     "migMode": false, "migDevices": []}
+  ],
+  "process": {"pid": 1844101, "rssBytes": 94085120, "uptimeSeconds": 86400}
+}
+```
+
+위는 13번 서버에서 받은 값을 줄인 것이다(GPU 3장 중 1장, 디스크 2개 중 1개만 실었다).
+
+| 항목 | 이 서버의 기준 |
+|---|---|
+| 범위 | VM 전체. `gpus`는 이 서버가 쓰는 GPU만이 아니라 VM에 보이는 전부다 |
+| 구하지 못한 값 | `null`. 예: MIG를 켠 GPU의 `utilizationPercent`, nvidia-smi가 없을 때의 `gpus` |
+| `cpu.usagePercent` | `/proc/stat`을 0.2초 간격으로 두 번 읽은 차이. 그래서 응답까지 약 0.3초 걸린다 |
+| `memory.usedBytes` | 전체 − 사용 가능(`MemAvailable`) |
+| `disks` | 블록 장치에 올라온 파일시스템과 루트(`/`). snap 루프 장치·tmpfs·NFS는 뺀다 |
+| 디스크 사용량·점유율 | `df`와 같다. 점유율 = 사용량 ÷ (사용량 + 남은 용량) |
+| `disk` | 서버 데이터 디렉터리가 있는 디스크. 이 서버는 이미지를 저장하지 않아 기본값은 설치 폴더이며 `JOSEON_DATA_DIR`로 바꾼다. 경로가 없으면 `null` |
+| `migDevices` | MIG 인스턴스 목록. MIG 장치가 있는 서버에서는 아직 확인하지 못했다 |
+| `process` | 이 API 서버 프로세스 |
+
+- 모델 적재 중(`/health`가 `loading`)에도 200으로 응답한다.
+- 인증은 생성 API와 같다. 지금은 키 없이 호출하고, `JOSEON_API_KEYS`를 설정하면 `X-API-Key`가 필요하다.
 
 ## 실행 가능한 연동 예제
 

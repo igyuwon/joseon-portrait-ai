@@ -143,6 +143,10 @@ class Settings:
     assets_dir: Path = field(
         default_factory=lambda: Path(
             os.environ.get("JOSEON_ASSETS_DIR", BASE_DIR / "assets")))
+    # VM 자원 지표의 disk 항목이 가리키는 "서버 데이터 디렉터리". 이 서버는 이미지를 저장하지
+    # 않으므로 기본은 설치 폴더다. 모델이 다른 디스크에 있으면 그 경로로 바꿀 수 있다.
+    data_dir: Path = field(
+        default_factory=lambda: Path(os.environ.get("JOSEON_DATA_DIR", BASE_DIR)))
     # 실제 GPU 추론 대신 더미 생성기를 쓸지. 테스트와 CI에서 켠다.
     use_stub_generator: bool = field(
         default_factory=lambda: _env_bool("JOSEON_STUB_GENERATOR", False))

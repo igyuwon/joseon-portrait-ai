@@ -7,6 +7,7 @@
     GET    /api/v1/generations/{job_id}   상태·결과 조회
     DELETE /api/v1/generations/{job_id}   취소 요청
     GET    /health                        서버·모델 상태
+    GET    /api/v1/system/metrics         VM 자원 지표(CPU·메모리·디스크·GPU)
 
 설정은 JOSEON_ 환경변수로 읽는다(src/config/settings.py).
 

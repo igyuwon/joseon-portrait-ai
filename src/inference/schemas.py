@@ -152,6 +152,82 @@ class HealthResponse(BaseModel):
     detail: str | None = None
 
 
+# ---- VM 자원 지표. 챗봇AI 서버(API-I3 표 1-53)와 필드 이름·타입을 맞추느라 이 응답만 camelCase다.
+# 필드 이름은 관리자 시스템이 그대로 읽으므로 바꾸면 안 된다. 수집은 system_metrics.py.
+
+class VmCpu(BaseModel):
+    cores: int | None                   # VM에 할당된 vCPU 수
+    usagePercent: float | None          # CPU 사용률(%)
+    loadAverage: list[float] | None     # 1·5·15분 평균 부하
+
+
+class VmMemory(BaseModel):
+    totalBytes: int
+    usedBytes: int | None               # 전체 − 사용 가능
+    availableBytes: int | None
+    usedPercent: float | None
+
+
+class VmDisk(BaseModel):
+    mount: str
+    fsType: str
+    totalBytes: int
+    usedBytes: int
+    freeBytes: int
+    usedPercent: float | None
+
+
+class VmDataDisk(BaseModel):
+    """서버 데이터 디렉터리가 있는 디스크."""
+
+    path: str
+    totalBytes: int
+    freeBytes: int
+    usedBytes: int
+    usedPercent: float | None
+
+
+class VmMigDevice(BaseModel):
+    gpuIndex: int
+    deviceIndex: int
+    profile: str
+    uuid: str | None
+    memoryTotalMiB: int | None
+
+
+class VmGpu(BaseModel):
+    index: int
+    uuid: str | None
+    name: str
+    utilizationPercent: int | None      # MIG를 켠 GPU는 드라이버가 값을 주지 않아 null
+    memoryTotalMiB: int | None
+    memoryUsedMiB: int | None
+    memoryUsedPercent: float | None
+    temperatureC: int | None
+    powerW: float | None
+    migMode: bool
+    migDevices: list[VmMigDevice]
+
+
+class VmProcess(BaseModel):
+    pid: int
+    rssBytes: int
+    uptimeSeconds: int
+
+
+class VmMetricsResponse(BaseModel):
+    """VM 자원 지표. 값을 구하지 못한 항목은 null이다."""
+
+    measuredAt: str                     # ISO 8601 (UTC)
+    scope: str = "vm"
+    cpu: VmCpu
+    memory: VmMemory
+    disks: list[VmDisk]
+    disk: VmDataDisk | None
+    gpus: list[VmGpu] | None            # VM에 nvidia-smi가 없으면 null
+    process: VmProcess
+
+
 class ApiError(BaseModel):
     """HTTP 오류. 요청 형식 오류(422)는 FastAPI의 detail 배열을 사용한다."""
 

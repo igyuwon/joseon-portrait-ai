@@ -25,13 +25,16 @@ from ..config.settings import get_settings
 from .queue import (JobNotCancellableError, JobNotFoundError, QueueFullError)
 from .schemas import (ApiError, CancelAccepted, GenerationAccepted, GenerationRequest,
                        GenerationResult, HealthResponse, ImagePayload, JobStatus,
-                       ReasonCode)
+                       ReasonCode, VmMetricsResponse)
 from .security import require_api_key
-from . import input_quality
+from . import input_quality, system_metrics
 from .preset_registry import (UnknownBackgroundError, UnknownCostumeError,
                                         UnknownStyleError, resolve)
 
 router = APIRouter()
+
+# VM 자원 지표 경로. 관리자 시스템이 세 AI 서버를 같은 방식으로 부른다(2026-11-23 요청).
+VM_METRICS_PATH = "/api/v1/system/metrics"
 
 
 def _store(request: Request):
@@ -184,3 +187,15 @@ async def health(request: Request, response: Response) -> HealthResponse:
         return HealthResponse(status="loading", model_loaded=False, queued=queued,
                               running=running)
     return HealthResponse(status="ok", model_loaded=True, queued=queued, running=running)
+
+
+@router.get(VM_METRICS_PATH, response_model=VmMetricsResponse,
+            summary="VM 자원 지표 조회",
+            description="CPU·메모리·디스크·GPU·서버 프로세스 지표. 모델 적재 중에도 응답한다. "
+                        "CPU 사용률을 재느라 응답까지 약 0.3초 걸린다.",
+            responses={401: {"model": ApiError, "description": "인증 실패"}},
+            dependencies=[Depends(require_api_key)])
+def vm_metrics() -> VmMetricsResponse:
+    # async가 아닌 def로 둔다. CPU 표본 대기와 nvidia-smi 호출이 threadpool에서 돌아
+    # 상태 조회·접수를 막지 않는다.
+    return VmMetricsResponse(**system_metrics.collect(get_settings().data_dir))
