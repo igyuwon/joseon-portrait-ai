@@ -180,6 +180,9 @@ class DiffusionGenerator:
         # compose가 조명·그림자가 일관돼 훨씬 자연스럽다. composite은 배경을
         # 픽셀 단위로 보존해야 하거나 인물 크기를 정확히 통제해야 할 때 쓴다.
         self.mode = os.environ.get("JOSEON_MODE", "compose")
+        # 실사가 아닌 화풍을 "실사로 그린 뒤 화풍만 바꾸기"로 만들지(기본 켬, compose 모드에서만).
+        # 0이면 예전처럼 화풍 문단을 본문에 끼워 한 번에 그린다.
+        self.restyle = os.environ.get("JOSEON_RESTYLE", "1").strip().lower() in {"1", "true", "yes", "on"}
         if self.mode not in {"compose", "composite", "twopass"}:
             # 오타로 엉뚱한 경로를 타지 않도록 기동 시점에 막는다.
             raise ValueError(f"알 수 없는 JOSEON_MODE: {self.mode}")
@@ -214,6 +217,12 @@ class DiffusionGenerator:
             raise GenerationError(f"프리셋 자산을 열 수 없습니다: {exc}") from exc
         return face, costume, background, cropped
 
+    def _restyle_prompt(self, preset: Preset) -> str | None:
+        """이 요청을 두 번에 나눠 만들 때의 2단계 프롬프트. 한 번에 만들면 None."""
+        if self.restyle and self.mode == "compose":
+            return preset.restyle_prompt
+        return None
+
     def _output(self, image: Image.Image, preset: Preset, cropped: bool,
                 batch: int) -> GenerationOutput:
         from . import pipeline
@@ -225,7 +234,8 @@ class DiffusionGenerator:
                   "costume_id": preset.costume_id.value, "prompt_id": preset.prompt_id,
                   "style_id": preset.style_id,
                   "steps": str(self.steps), "seed": str(self.seed),
-                  "mode": self.mode, "face_crop": str(cropped), "batch": str(batch)},
+                  "mode": self.mode, "face_crop": str(cropped), "batch": str(batch),
+                  "restyle": str(self._restyle_prompt(preset) is not None)},
         )
 
     def generate(self, face: Image.Image, preset: Preset,
@@ -239,10 +249,17 @@ class DiffusionGenerator:
         try:
             if self.mode == "compose":
                 # 기본 경로: 세 장을 한 번에 넣어 장면 전체를 생성한다.
+                # 실사가 아닌 화풍은 실사로 먼저 그리고, 그 한 장의 화풍만 바꾼다.
+                restyle_prompt = self._restyle_prompt(preset)
                 final = pipeline.compose_scene(
                     face=face, costume=costume, background=background,
-                    prompt=preset.prompt, steps=self.steps,
+                    prompt=preset.photo_prompt if restyle_prompt else preset.prompt,
+                    steps=self.steps,
                     guidance=self.guidance, seed=self.seed, should_stop=should_stop)
+                if restyle_prompt:
+                    final = pipeline.restyle(
+                        final, restyle_prompt, steps=self.steps,
+                        guidance=self.guidance, seed=self.seed, should_stop=should_stop)
             elif self.mode == "twopass":
                 # 얼굴·의상을 먼저 확정한 뒤 모델이 배경 조명 아래 다시 그린다.
                 # 모델 호출이 2회라 compose의 약 2배가 걸린다.
@@ -292,6 +309,7 @@ class DiffusionGenerator:
         운영에서는 배경·얼굴 크롭·의상이 모두 3:4라 전부 같은 묶음이 된다). 묶이지 않는 건,
         compose가 아닌 모드, CFG를 켠 경우(guidance > 1)는 한 건씩 처리한다. 배치 생성이
         메모리 부족 등으로 실패하면 그 묶음을 한 건씩 다시 시도한다.
+        실사가 아닌 화풍(두 번에 나눠 만드는 건)은 묶지 않고 한 건씩 만든다.
         """
         from . import pipeline
 
@@ -308,6 +326,9 @@ class DiffusionGenerator:
                 results[index] = exc
                 continue
             prepared[index] = (face, costume, background, cropped)
+            if self._restyle_prompt(item.preset):
+                groups[("restyle", index)] = [index]       # 혼자인 묶음 → 아래에서 generate()로 간다
+                continue
             key = pipeline.batch_key([background, face, costume],
                                      *pipeline._scene_size(background))
             groups.setdefault(key, []).append(index)

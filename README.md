@@ -21,8 +21,10 @@ JOSEON_STUB_GENERATOR=1 .venv/bin/python -m uvicorn src.inference.generation_api
 curl -s http://127.0.0.1:8077/health
 
 # 운영 서버 (실제 GPU 추론) — 24GB GPU 한 장. 생성할 때마다 모델을 GPU로 옮긴다(건당 약 55초)
-# 13번 서버 8077은 2026-11-19부터 이 구성이며 GPU 1번만 쓴다(대기 중에는 GPU를 거의 비워 둔다)
-CUDA_VISIBLE_DEVICES=1 JOSEON_MODE=compose \
+# 13번 서버 8077은 이 구성이며 GPU 한 장만 쓴다. 2026-11-23부터 GPU 2번이다(11-19~23은 1번).
+# 대기 중에는 GPU를 1GB 미만만 잡고 생성할 때 약 23GB를 쓴다. 그래서 다른 사용자의 작업이 같은 GPU에
+# 올라오면 메모리 부족으로 2초 만에 GENERATION_FAILED가 된다(11-23, GPU 1번에서 발생해 2번으로 옮김).
+CUDA_VISIBLE_DEVICES=2 JOSEON_MODE=compose \
   .venv/bin/python -m uvicorn src.inference.generation_api:api --host 0.0.0.0 --port 8077 --workers 1
 
 # 운영 서버 — 모델 상주. 24GB GPU 두 장에 나눠 올려 두고 내리지 않는다(건당 약 38초).
@@ -114,6 +116,11 @@ API 명세서 v0.4부터 요청은 `background_id`·`costume_id`·`style_id` 세
 세 화풍 모두 API에서 받는다(2026-11-03). 동양화·애니메이션은 얼굴 닮음을 고도화 중이라
 결과가 바뀔 수 있다. 막아야 할 화풍은 `preset_registry.PENDING_STYLE_IDS`에 넣으면 404
 `UNKNOWN_STYLE`이 되고, 실험 스크립트는 `--style`로 막힌 화풍도 쓸 수 있다.
+
+동양화·애니메이션은 두 번에 나눠 만든다(2026-11-25). 같은 배경·의상을 실사로 먼저 그리고, 그 한 장의
+화풍만 바꾼다. 화풍 문단을 본문에 끼워 한 번에 그리면 동양화에서 얼굴이 비고 애니메이션에서 머리쓰개가
+갓으로 바뀌거나 빠졌다. 시간은 H200에서 건당 약 10초 → 약 14초다. `JOSEON_RESTYLE=0`이면 예전처럼
+한 번에 그린다. 실험 기록은 `outputs/prompt_fix_2026-11-25/`와 `preset_registry.py`의 주석에 있다.
 
 ### 인증은 꺼 두고 운영한다
 
@@ -369,6 +376,7 @@ CUDA_VISIBLE_DEVICES=0 .venv/bin/python -m src.inference.smoke_generate \
 | `JOSEON_LIGHTNING_REPO` / `JOSEON_LIGHTNING_FILE` | `lightx2v/Qwen-Image-Lightning` / `Qwen-Image-Edit-2509/…-{steps}steps-V1.0-bf16.safetensors` | Lightning LoRA 출처. 모델을 2511 등으로 바꾸면 그 모델용 LoRA로 함께 바꾼다 |
 | `JOSEON_TRANSFORMER_FILE` | 없음 | `JOSEON_QUANT=bf16`일 때 ComfyUI 형식 단일 safetensors 경로. 지정하면 HF에서 다시 받지 않음 |
 | `JOSEON_MODE` | `compose` | 장면 생성. `composite`는 의상 생성 후 배경 코드 합성 |
+| `JOSEON_RESTYLE` | `1` | 실사가 아닌 화풍을 실사로 그린 뒤 화풍만 바꿔 만든다. `0`이면 한 번에 그린다 |
 | `JOSEON_STEPS` | `4` | 추론 스텝 |
 | `JOSEON_SEED` | `2024` | 시드 고정(재현용) |
 | `JOSEON_PERSON_HEIGHT` | `0.88` | 인물 키(배경 높이 대비) |

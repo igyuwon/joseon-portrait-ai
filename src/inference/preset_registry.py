@@ -12,7 +12,7 @@ API 명세서 v0.4부터 요청은 background_id·costume_id·style_id 세 값�
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 
@@ -26,7 +26,7 @@ class CostumeId(str, Enum):
     DOL_FEMALE = "DOL_FEMALE"            # 돌잔치 아기(여): 색동저고리·당의 + 조바위
     CHORYE_MALE = "CHORYE_MALE"          # 신랑: 청색 단령·쌍학 흉배 + 사모
     CHORYE_FEMALE = "CHORYE_FEMALE"      # 신부: 홍색 활옷·한삼 + 화관
-    HWANGAP_MALE = "HWANGAP_MALE"        # 환갑 남성: 자주색 도포 + 갓
+    HWANGAP_MALE = "HWANGAP_MALE"        # 환갑 남성: 남색 단령·학 흉배 + 사모
     HWANGAP_FEMALE = "HWANGAP_FEMALE"    # 환갑 여성: 녹색 원삼·색동 + 족두리
 
 
@@ -111,6 +111,15 @@ PROMPTS["JOSEON_HWANGAP_V1"] = (
 )
 assert PROMPTS["JOSEON_HWANGAP_V1"].count("sixty") == 3
 
+# 초례 남 전용(2026-11-24 사용자 결정). 의례 본문 끝에 머리쓰개 문장 하나를 덧붙였다.
+# 초례 남은 사진에 따라 사모에 갓 챙이 섞였다(H200·13번 모두 8장 중 1장). H200에서 변형 5종을 비교하니
+# 이 문장을 맨 끝에 둔 것이 8장 모두 사모로 나왔고 구도(상 뒤에 선 모습)도 그대로였다. 같은 뜻을 의상 구절에
+# 넣은 것("exactly one hat …")이나 배치 문구를 바꾼 것은 오히려 나빠지거나 인물이 상 앞으로 나왔다
+# (outputs/runpod_h200_2026-11-24b/chorye_fix). 머리쓰개의 이름·생김새는 여전히 적지 않는다.
+# 부작용: 안경 쓴 사진 한 장에서 안경이 빠졌다(8장 중 1장).
+_HEADWEAR_TAIL = " Their headwear is the headwear from image 3, in the same shape it has there."
+PROMPTS["JOSEON_CEREMONY_MALE_V1"] = PROMPTS["JOSEON_CEREMONY_V1"] + _HEADWEAR_TAIL
+
 # 돌잔치 프리셋 전용. 관람객을 "돌을 맞은 아기"로 그린다(2026-10-20 요청). 얼굴 복사
 # 목록은 그대로 두되(이목구비가 본인 것이어야 하므로) 나이·얼굴 길이·볼 살 문구는 아기
 # 비례와 충돌해서 뺐다. "same age"가 들어 있으면 아기로 바뀌지 않는다.
@@ -187,6 +196,8 @@ STAGE1_PROMPTS["JOSEON_DOL_CHILD_V2"] = STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2
 STAGE2_PROMPTS["JOSEON_DOL_CHILD_V2"] = STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
 STAGE1_PROMPTS["JOSEON_CEREMONY_V1"] = STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
 STAGE2_PROMPTS["JOSEON_CEREMONY_V1"] = STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
+STAGE1_PROMPTS["JOSEON_CEREMONY_MALE_V1"] = STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
+STAGE2_PROMPTS["JOSEON_CEREMONY_MALE_V1"] = STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
 STAGE1_PROMPTS["JOSEON_HWANGAP_V1"] = STAGE1_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
 STAGE2_PROMPTS["JOSEON_HWANGAP_V1"] = STAGE2_PROMPTS["JOSEON_ROYAL_PORTRAIT_V2"]
 
@@ -286,6 +297,15 @@ _BACKGROUNDS: dict[BackgroundId, _BackgroundSpec] = {
         "table top in front of them at chest height"),
 }
 
+# 배경의 배치 문구를 특정 의상에서만 바꿀 때 쓴다(배경, 의상) → 문구.
+# 환갑 남: "on the woven mat"를 뺐다. 이 문구가 있으면 사모에 갓 챙이 더 자주 섞였다(같은 본문으로
+# 3/8 → 5/8, 2026-11-24). 환갑 여와 다른 의상은 배경의 기본 문구를 그대로 쓴다.
+_PLACEMENT_OVERRIDES: dict[tuple[BackgroundId, CostumeId], str] = {
+    (BackgroundId.HWANGAP, CostumeId.HWANGAP_MALE): (
+        "seated behind the banquet table in image 1, facing the camera, the table top in front "
+        "of them at chest height"),
+}
+
 # _COSTUME_PROMPTS에 없는 의상이 쓰는 기본 본문 프롬프트. 지금은 모든 의상이 _COSTUME_PROMPTS에
 # 있어 쓰이지 않는다(포 의상 2종이 쓰던 것). 1·2단계 프롬프트의 원본이라 정의는 남겨 둔다.
 _PROMPT_ID = "JOSEON_ROYAL_PORTRAIT_V3"
@@ -321,10 +341,13 @@ class _StyleSpec:
 
 DEFAULT_STYLE_ID = "REALISTIC"
 
+# 실사 문단에는 "embroidery threads"(자수 실)를 쓰지 않는다. 이 표현이 있으면 무늬 없는 옷에 자수가 그려졌다:
+# 환갑 남(남색 단령)의 어깨에 의상 이미지에 없는 금색 자수가 16장 중 5~7장 생겼고, 표현을 빼자 16장 중 0장이
+# 됐다(2026-11-25, H200, outputs/prompt_fix_2026-11-25 의 A1·A2).
 STYLES: dict[str, _StyleSpec] = {
     "REALISTIC": _StyleSpec(photographic=True, clause=(
         "Photorealistic professional studio photography. Lifelike skin pores and fine "
-        "wrinkles, silk sheen and embroidery threads with believable fabric behavior, natural "
+        "wrinkles, silk sheen with believable fabric behavior, natural "
         "cast shadows and consistent warm indoor light. Front-facing normal-lens perspective, "
         "balanced exposure and realistic depth, detailed props and wooden textures. Preserve "
         "background photographic realism; do not repaint or redesign any object. No "
@@ -368,6 +391,17 @@ for _pid, _text in [*PROMPTS.items(), *STAGE2_PROMPTS.items()]:
     assert _text.count(_STYLE_MARKER) == 1, f"{_pid}: '{_STYLE_MARKER}' 문장이 1개여야 한다"
 
 
+# 실사가 아닌 화풍은 두 번에 나눠 만든다(2026-11-25 사용자 제안: "실사에서 화풍만 바꾸는" 방식).
+#   1) 같은 배경·의상을 실사 프롬프트로 한 장 만든다(Preset.photo_prompt).
+#   2) 그 한 장만 모델에 넣고 화풍 문단 + 아래 문장으로 다시 그린다(Preset.restyle_prompt).
+# 화풍 문단을 본문에 끼워 한 번에 그리면 동양화에서 얼굴이 비거나 눈이 없었고(초례 남 8장 중 2~8장, 문구 변형
+# 8종 모두), 애니메이션에서는 머리쓰개가 갓으로 바뀌거나 빠졌다. 두 번에 나누자 동양화 16장 모두 얼굴이 나왔다
+# (H200, outputs/prompt_fix_2026-11-25). 시간은 H200에서 건당 약 10초 → 약 14초.
+# 지킬 것을 나열할 때 물건 이름을 적지 않는다. "glasses"를 넣었더니 16장 전부에 안경이 그려졌다.
+_RESTYLE_KEEP = (" Keep the person, their face, headwear, garments, pose and every object exactly as they "
+                 "are in image 1; change only the rendering style.")
+
+
 def _apply_style(text: str, style_id: str) -> str:
     style = STYLES[style_id]
     marker = _STYLE_MARKER if style.photographic else "This is a picture of"
@@ -388,7 +422,8 @@ class Preset:
 
     @property
     def _placement(self) -> str:
-        return _BACKGROUNDS[self.background_id].placement
+        return _PLACEMENT_OVERRIDES.get((self.background_id, self.costume_id),
+                                        _BACKGROUNDS[self.background_id].placement)
 
     @property
     def prompt(self) -> str:
@@ -397,6 +432,19 @@ class Preset:
         assert _WEAR_IMAGE3 in text, self.prompt_id
         text = text.replace(_WEAR_IMAGE3, _wear_clause(self.costume_id))
         return _apply_style(text.format(placement=self._placement), self.style_id)
+
+    @property
+    def photo_prompt(self) -> str:
+        """같은 배경·의상의 실사 프롬프트. 실사가 아닌 화풍을 두 번에 나눠 만들 때의 1단계."""
+        return replace(self, style_id=DEFAULT_STYLE_ID).prompt
+
+    @property
+    def restyle_prompt(self) -> str | None:
+        """완성된 실사 한 장(image 1)의 화풍만 바꾸는 프롬프트. 실사 화풍이면 None."""
+        style = STYLES[self.style_id]
+        if style.photographic:
+            return None
+        return style.clause + _RESTYLE_KEEP
 
     @property
     def scene_prompt(self) -> str:
@@ -435,12 +483,22 @@ class UnknownPresetError(LookupError):
 # 본문 프롬프트는 의상이 정한다. 돌복은 관람객을 돌 아기로, 환갑 의상은 60세로 그리는
 # 프롬프트가 필요하고, 그 지시는 의상(연령대가 드러나는 옷)에 묶여 있기 때문이다. 배경은
 # {placement} 문구만 바꾼다(_BACKGROUNDS).
+#
+# 환갑 남은 60세 지시를 쓰지 않는다(2026-11-24 사용자 결정: "나이 지시 빼고 사모 제대로 나오게").
+# 나이 지시가 셀수록 의상 이미지의 사모 대신 갓(챙 넓은 모자)이 그려졌다. 8077 API, 시드 2024,
+# 얼굴 4장 + 좌우 반전 4장에서 사모가 의상 이미지대로 나온 장수(outputs/hwangap_male_fix):
+#   JOSEON_HWANGAP_V1 그대로 1/8 → "elder"·"grey hair" 제거 3/8 → 거기서 돗자리 문구도 제거 5/8
+#   → 나이를 얼굴 문장에만 6/8(60대로 보이지 않음) → 나이 지시 없음 7/8.
+# 환갑 여는 가체가 그대로 나와 60세 본문(JOSEON_HWANGAP_V1)을 유지한다.
+#
+# 환갑 남도 초례 남과 같은 본문(끝에 머리쓰개 문장)을 쓴다(2026-11-25). 문장이 없을 때 H200에서 16장 중 1장이
+# 갓 챙으로 나왔고, 넣자 16장 모두 사모였다. 안경도 4장 모두 유지됐다(outputs/prompt_fix_2026-11-25 의 A0·A2).
 _COSTUME_PROMPTS: dict[CostumeId, str] = {
     CostumeId.DOL_MALE: "JOSEON_DOL_CHILD_V2",
     CostumeId.DOL_FEMALE: "JOSEON_DOL_CHILD_V2",
-    CostumeId.CHORYE_MALE: "JOSEON_CEREMONY_V1",
+    CostumeId.CHORYE_MALE: "JOSEON_CEREMONY_MALE_V1",
     CostumeId.CHORYE_FEMALE: "JOSEON_CEREMONY_V1",
-    CostumeId.HWANGAP_MALE: "JOSEON_HWANGAP_V1",
+    CostumeId.HWANGAP_MALE: "JOSEON_CEREMONY_MALE_V1",
     CostumeId.HWANGAP_FEMALE: "JOSEON_HWANGAP_V1",
 }
 

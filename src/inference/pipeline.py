@@ -533,6 +533,17 @@ def place_in_scene(person: Image.Image, background: Image.Image, prompt: str,
                  seed=seed, width=width, height=height, should_stop=should_stop)
 
 
+def restyle(image: Image.Image, prompt: str, steps: int, guidance: float, seed: int,
+            should_stop: ShouldStop | None = None) -> Image.Image:
+    """완성된 장면 한 장의 화풍만 바꾼다. 실사가 아닌 화풍의 2단계다(Preset.restyle_prompt).
+
+    입력이 한 장이라 compose(세 장)보다 빠르다(H200에서 약 4초).
+    """
+    width, height = image.size
+    return _edit([image], prompt, steps=steps, guidance=guidance, seed=seed,
+                 width=width, height=height, should_stop=should_stop)
+
+
 def place_on_background(person: Image.Image, place: Image.Image, *,
                         person_height: float, ground_y: float, center_x: float,
                         match: float, shadow_angle: float,
