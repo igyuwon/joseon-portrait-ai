@@ -270,7 +270,7 @@ DELETE는 `{"job_id":"...","status":"CANCELLED"}`를 202로 반환한다. 대기
 | 구하지 못한 값 | `null`. 예: MIG를 켠 GPU의 `utilizationPercent`, nvidia-smi가 없을 때의 `gpus` |
 | `cpu.usagePercent` | `/proc/stat`을 0.2초 간격으로 두 번 읽은 차이. 그래서 응답까지 약 0.3초 걸린다 |
 | `memory.usedBytes` | 전체 − 사용 가능(`MemAvailable`) |
-| `disks` | 블록 장치에 올라온 파일시스템과 루트(`/`). snap 루프 장치·tmpfs·NFS는 뺀다 |
+| `disks` | 블록 장치에 올라온 파일시스템과 루트(`/`). snap 루프 장치·tmpfs·NFS, 폴더가 아닌 마운트는 뺀다 |
 | 디스크 사용량·점유율 | `df`와 같다. 점유율 = 사용량 ÷ (사용량 + 남은 용량) |
 | `disk` | 서버 데이터 디렉터리가 있는 디스크. 이 서버는 이미지를 저장하지 않아 기본값은 설치 폴더이며 `JOSEON_DATA_DIR`로 바꾼다. 경로가 없으면 `null` |
 | `migDevices` | MIG 인스턴스 목록. MIG 장치가 있는 서버에서는 아직 확인하지 못했다 |

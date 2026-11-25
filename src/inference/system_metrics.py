@@ -127,12 +127,16 @@ def _unescape(field: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), field)
 
 
-def local_mounts(mounts_text: str) -> list[tuple[str, str]]:
+def local_mounts(mounts_text: str, is_dir=None) -> list[tuple[str, str]]:
     """/proc/mounts 내용 → [(마운트 지점, 파일시스템 종류)].
 
     VM의 실제 디스크만 고른다: 블록 장치(/dev/…)에 올라온 파일시스템과 루트(/). snap이 쓰는 루프
     장치, tmpfs·proc 같은 가상 파일시스템, NFS 같은 네트워크 마운트는 뺀다(끊긴 네트워크 마운트는
     용량 조회가 멈출 수 있다). 같은 장치가 여러 곳에 붙어 있으면 가장 짧은 경로 하나만 남긴다.
+
+    is_dir(경로)를 주면 폴더가 아닌 마운트 지점은 뺀다. 컨테이너 안에서는 호스트 디스크의 파일 하나
+    (/etc/hosts, nvidia-smi 실행 파일 등)가 마운트로 잡혀 디스크처럼 보인다(2026-11-24 RunPod H200에서
+    /etc/hosts 와 /usr/bin/nvidia-smi 가 disks 에 나왔다).
     """
     by_mount: dict[str, tuple[str, str]] = {}
     for line in mounts_text.splitlines():
@@ -142,6 +146,8 @@ def local_mounts(mounts_text: str) -> list[tuple[str, str]]:
         device, mount, fstype = parts[0], _unescape(parts[1]), parts[2]
         is_block = (device.startswith("/dev/")
                     and not device.startswith(("/dev/loop", "/dev/fuse")))
+        if is_dir is not None and mount != "/" and not is_dir(mount):
+            continue
         if is_block or mount == "/":
             by_mount[mount] = (device, fstype)      # 같은 지점에 덧붙은 마운트는 나중 것이 보인다
     by_device: dict[str, tuple[str, str]] = {}
@@ -154,7 +160,7 @@ def local_mounts(mounts_text: str) -> list[tuple[str, str]]:
 
 def disks() -> list[dict]:
     result = []
-    for mount, fstype in local_mounts(_read("/proc/mounts") or ""):
+    for mount, fstype in local_mounts(_read("/proc/mounts") or "", is_dir=os.path.isdir):
         usage = _disk_usage(mount)
         if usage is not None:
             result.append({"mount": mount, "fsType": fstype, **usage})

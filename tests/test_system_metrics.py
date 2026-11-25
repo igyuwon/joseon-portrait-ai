@@ -131,6 +131,15 @@ def test_local_mounts_keeps_real_disks_only():
     # 컨테이너 안처럼 루트가 블록 장치가 아니어도 루트는 싣는다.
     assert system_metrics.local_mounts("overlay / overlay rw 0 0\nproc /proc proc rw 0 0") == [
         ("/", "overlay")]
+    # 컨테이너에서는 호스트 디스크의 파일 하나가 마운트로 잡힌다. 폴더가 아니면 뺀다.
+    container = "\n".join([
+        "overlay / overlay rw 0 0",
+        "/dev/mapper/vg_data-lv_data /etc/hosts xfs rw 0 0",
+        "/dev/sda2 /usr/bin/nvidia-smi ext4 ro 0 0",
+        "/dev/sdc1 /data xfs rw 0 0",
+    ])
+    assert system_metrics.local_mounts(container, is_dir=lambda path: path == "/data") == [
+        ("/", "overlay"), ("/data", "xfs")]
 
 
 def test_parse_gpu_rows():
